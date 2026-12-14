@@ -1,0 +1,68 @@
+import QtQuick
+import QtTest
+import "io.github.master_of_zen.cerebrum/contents/ui"
+
+Item {
+    width: 900
+    height: 600
+    Scene {
+        id: scene
+        anchors.fill: parent
+        interactive: true
+        allowDrag: true
+        drift: false
+    }
+    TestCase {
+        name: "Cerebrum"
+        when: windowShown
+        function test_scene() {
+            tryCompare(scene, "count", 5, 5000)
+            compare(scene.status, "")
+            let flat = grabImage(scene)
+            scene.motion = 2
+            scene.spatial = true
+            wait(300)
+            const still = grabImage(scene)
+            verify(!flat.equals(still), "3D switch must change the rendered scene")
+            wait(200)
+            verify(still.equals(grabImage(scene)), "Still camera must stay fixed")
+            scene.motion = 0
+            wait(350)
+            verify(!still.equals(grabImage(scene)), "Orbit should move the graph")
+            scene.motion = 1
+            wait(300)
+            verify(scene.travel > 0)
+            scene.motion = 2
+            let yaw = scene.yaw
+            mouseDrag(scene, 15, 15, 80, 40, Qt.LeftButton)
+            verify(scene.yaw !== yaw)
+            mouseWheel(scene, 50, 50, 0, 120)
+            verify(scene.zoom > 1)
+            scene.resetCamera()
+            compare(scene.zoom, 1)
+            scene.spatial = false
+            wait(250)
+            let dot = findChild(scene, "graph").labels[0]
+            let x = dot.left + dot.span/2
+            let y = dot.top - 14
+            mouseMove(scene,x,y)
+            tryVerify(() => scene.selected >= 0)
+            let node = scene.selected
+            mousePress(scene,x,y)
+            wait(100)
+            mouseMove(scene,x+65,y+45,10,Qt.LeftButton)
+            wait(120)
+            compare(scene.selected,node)
+            verify(Math.abs(findChild(scene,"graph").labels[0].top - y - 59) < 4, "drag offset " + (findChild(scene,"graph").labels[0].top - y))
+            mouseRelease(scene,x+65,y+45)
+            scene.interactive = false
+            tryCompare(scene,"selected",-1)
+            scene.labelLimit = 0
+            compare(findChild(scene,"graph").labels.length,0)
+            scene.vault = "/nonexistent/cerebrum-test-folder"
+            tryVerify(() => scene.status.startsWith("Could not"))
+            scene.vault = ""
+            tryCompare(scene,"count",5)
+        }
+    }
+}

@@ -1,2 +1,209 @@
 # Cerebrum
-Live wallpaper for you device based on your obsidian vault
+
+Cerebrum is a Rust project for a configurable live wallpaper that visualizes
+the connections in a local Obsidian vault. KDE Plasma 6 is the first target.
+The KDE prototype includes a standalone preview, a Plasma wallpaper package,
+and a Rust worker. It can display a 2D force-directed graph or a 3D constellation.
+
+The default **Obsidian** look fits the entire graph on a dark background.
+Thin gray links connect pale dots. Hubs grow with the number of links.
+Zoom in to fade in titles, or hover over a note to see its title and neighbors.
+The layout settles to rest so an unchanged wallpaper can stay idle.
+
+## Preview on Linux
+
+Build with stable Rust via rustup, a C++20 compiler, pkg-config, and Qt 6
+Core, Quick, QML and Shader Tools (including `qsb`, provided by
+`qt6-shadertools` on Arch Linux). The preview requires the Qt 6
+QML runtime, Quick Controls, Quick Dialogs and hardware-accelerated Qt Quick.
+Plasma integration needs Plasma 6, Kirigami and kpackagetool6.
+
+Run from the project root. The first command uses the five-note sample.
+The others read the chosen local folder.
+
+```sh
+./kde/preview.sh
+./kde/preview.sh "$HOME/Notes"
+./kde/preview.sh "$HOME/Notes" --3d
+./kde/preview.sh "$HOME/Notes" --glide --no-labels
+```
+
+The preview leaves the desktop unchanged. Move the pointer to the bottom
+edge to reveal the controls in the minimal view, or use the keyboard.
+
+| Control | Action |
+| --- | --- |
+| 2 / 3 | Switch between 2D and 3D |
+| P | Open or close the preset editor |
+| M | Cycle Slow orbit, Glide, and Still in 3D |
+| Space | Pause or resume motion and force simulation |
+| Hover / drag a note | Highlight neighbors or pull the note and its connections |
+| Drag empty space | Pan in 2D or rotate in 3D |
+| Scroll / + / − | Zoom at the pointer with the wheel, or at the center with the keyboard |
+| R | Reset the camera and fit the whole graph in 2D |
+| L / H | Toggle titles or switch between a pinned and hidden toolbar |
+| Esc | Close the editor, then the preview |
+
+Slow orbit rotates around the graph. Glide moves in and out on a curved path.
+Still leaves the camera under manual control. The preview accepts `--still`
+for a stationary 3D start. The faint background stars are decorative. The
+larger stars represent notes and the lines are their connections.
+
+## Visual presets
+
+Open **Presets** in the preview or the style panel in Plasma settings.
+Switching views keeps your edits for each one while the preview is open.
+
+| View | Default | Other looks |
+| --- | --- | --- |
+| 2D graph | Obsidian, settles to rest | Graphite, cool accents and slow drift · Fieldwork, a light graph · Tidepool, a drifting teal graph |
+| 3D constellation | Deep space, slow orbit | Rose nebula, a pink glide · Solar dust, a still amber sky |
+
+1. Select a thumbnail or choose a style from **Personal**. The preview
+   updates immediately. Click a swatch or type a six-digit hex color for
+   the background, nodes, accent or links.
+2. Adjust node size, link opacity, label count and size, motion, speed and the frame
+   cap (1–60 fps). Zero labels hides titles. The 3D view allows up to seven
+   labels. `--no-labels` hides titles for the entire preview without changing
+   a preset's label count.
+3. In 2D, open **Forces** to tune the layout. Each slider starts at 100%.
+   **Center** draws notes inward. **Repulsion** spreads notes apart.
+   **Attraction** controls the strength of the springs between linked notes.
+   **Link distance** sets their preferred length. While you move a slider,
+   the preview keeps its scale so you can see the effect on spacing. Click
+   **Fit graph** or press **R** to frame all the notes again. The wallpaper
+   automatically fits the layout. **Reset forces** keeps the rest of the
+   style. Choose **Settle** for an idle graph or **Slow drift**
+   for continuous motion after the layout settles.
+4. Enter a new name and click **Save**. **Revert** discards edits to the
+   selected look. To replace or remove a personal preset, choose **Update**
+   or **Delete** and confirm. Built-in looks are protected.
+
+The preview starts with the defaults each time. Personal presets persist
+in `$XDG_CONFIG_HOME/cerebrum/presets.json` (normally
+`~/.config/cerebrum/presets.json`). The library is shared with Plasma.
+It stores force settings along with appearance and motion. It excludes
+the vault folder, interaction settings, camera position and note data. A preset
+name can be reused in the other view.
+
+## Install locally on Plasma 6
+
+Build and register the package for the current user. Its native plugin and
+Rust executable are built for the local system.
+
+```sh
+./kde/build.sh
+kpackagetool6 -t Plasma/Wallpaper -i "$PWD/target/kde/io.github.master_of_zen.cerebrum"
+```
+
+Choose **Cerebrum** in Desktop and Wallpaper settings. Browse to your vault
+or leave the folder empty for the bundled sample. Toggle **3D constellation**
+to select the view, choose or edit a style, and click **Apply**. In 2D,
+the graph fits the area Plasma leaves free of desktop panels. Each desktop
+keeps a separate copy of both views' settings. Updating or deleting a preset
+in the library leaves the applied wallpaper unchanged. Select the updated
+style and apply again to pick up changes. Hover starts off and dragging
+and zooming are preview-only. Existing saved looks keep their appearance.
+Select **Obsidian** and click **Apply** to switch an existing desktop.
+
+To uninstall, first switch to another wallpaper, then run
+
+```sh
+kpackagetool6 -t Plasma/Wallpaper -r io.github.master_of_zen.cerebrum
+```
+
+## Try the scanner
+
+From the repository root with stable Rust installed, run
+
+```sh
+cargo +stable run --locked -p cerebrum-worker -- scan examples/vault
+```
+
+The [sample vault](examples/vault) has five notes, five directed links, and
+zero unresolved or ambiguous references. Moon has no links. To scan your own
+vault, replace `examples/vault` with the quoted path to its root directory.
+No Obsidian installation or plugin is needed.
+
+The scanner prints only counts on success. The wallpaper worker reads files
+locally and sends note titles, links and positions to its local Qt host over
+a private process pipe. Neither mode writes to the vault or uses the network. Filesystem errors can include
+paths. Use a trusted local directory.
+
+## How the graph works
+
+- [cerebrum-core](crates/cerebrum-core/src/lib.rs) recursively indexes visible
+  `.md` files, including isolated notes. It skips dot-prefixed entries and
+  symbolic links. A read failure or invalid UTF-8 fails the scan.
+- Paths are relative to the vault. The scanner keeps one note body in memory
+  at a time. A snapshot contains paths, directed edges, and reference counts.
+  Paths identify notes across scans. Numeric indices can change.
+- The [resolver](crates/cerebrum-core/src/links.rs) supports common
+  [Obsidian internal links](https://help.obsidian.md/links), including
+  `[[Note|label]]`, `![[Note#section]]`, and `[label](My%20Note.md)`.
+  It ignores self-links and collapses repeated edges in each direction.
+  Missing and ambiguous references are counted per occurrence.
+- Matching uses lowercase names. A bare wikilink must have a unique match.
+  Explicit folder paths start at the vault root. Use `./` or `../` for
+  relative paths. Bare Markdown links prefer the source folder.
+- This is a subset of Obsidian semantics. The scanner skips YAML properties,
+  does not resolve frontmatter aliases, and recognizes common media extensions
+  by a fixed list. Tags and attachments do not create nodes.
+
+## Live layout
+
+Related notes start near one another. The [Rust solver](crates/cerebrum-core/src/forces.rs)
+balances repulsion, link springs and a pull toward the center. A Barnes–Hut
+quadtree approximates the repulsion of distant groups while nearby notes
+interact directly. Simulation steps run at a fixed time interval and cool
+to rest after startup, dragging or a change to the forces. The 2D view
+uses a uniform scale on wide and tall screens.
+
+During a refresh, existing notes stay loosely anchored to their last
+positions. New notes start near a retained
+neighbor when one exists. The path also determines a note’s drift phase,
+so adding an earlier filename preserves the motion of later notes.
+
+The worker groups filesystem events for 250 ms and computes the next graph
+on a separate thread. A change to notes or links starts a 900 ms transition
+in both views. Removed notes shrink, links fade, and the current camera
+continues to track the graph. A rename counts as removal and addition.
+Unchanged topology skips the transition. The preview and wallpaper return
+to idle after the change if automatic motion is off. A low frame cap
+also limits the number of intermediate frames.
+
+## Architecture
+
+[cerebrum-core](crates/cerebrum-core/src/scene.rs) computes layout,
+perspective, hit testing, and drag response. Each running wallpaper or
+preview starts its own [Rust worker](crates/cerebrum-worker/src/serve.rs).
+It watches the vault and rescans on changes, retaining the previous graph
+on a failed refresh. It sends topology only when needed and sleeps between
+requests and filesystem events.
+
+The [Qt Quick bridge](kde/bridge.cpp) draws geometry and star sprites.
+The [2D renderer](kde/flat.h) batches links and dots together. Its shaders
+antialias circles and keep links one physical pixel wide on scaled screens.
+QML handles desktop settings, animation timing, camera controls, and input.
+The bridge runs inside Plasma, so only worker failures are isolated.
+The [rendering experiment](benchmarks/render/README.md) compares positions
+and pixel delivery on a synthetic graph. Its timings exclude the final
+star effects, labels, and desktop composition.
+
+Android, macOS, and iOS are future hosts. The planned portable rendering
+option is [wgpu](https://wgpu.rs/doc/wgpu_types/backend/struct.Backends.html)
+on native surfaces. The proposed iOS experience is an interactive app with
+still or [Live Photo export](https://support.apple.com/en-ae/120734).
+
+## Checks
+
+```sh
+cargo +stable fmt --all --check
+cargo +stable clippy --workspace --all-targets --locked -- -D warnings
+cargo +stable test --workspace --locked
+```
+
+Run `./kde/test.sh` for the Qt interaction, preset sharing, settings and
+worker refresh checks. These additionally use Xvfb, xauth, Qt Test and
+Python 3. Preset tests use a temporary configuration directory.
+The refresh test intentionally inserts an invalid note to check recovery.

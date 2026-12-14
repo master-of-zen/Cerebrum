@@ -1,0 +1,503 @@
+// Qt Quick adapter. The worker owns vault access, simulation and hit testing.
+#include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QPainter>
+#include <QProcess>
+#include <QQmlExtensionPlugin>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QRandomGenerator>
+#include <QSGGeometryNode>
+#include <QSGSimpleTextureNode>
+#include <QSGTextureMaterial>
+#include <QSGVertexColorMaterial>
+#include <QtEndian>
+#include <cmath>
+#include <cstring>
+#include <dlfcn.h>
+#include <numeric>
+#include <utility>
+
+namespace {
+QString nativeDir() {
+  Dl_info info{};
+  dladdr(reinterpret_cast<void *>(&nativeDir), &info);
+  return QFileInfo(QString::fromLocal8Bit(info.dli_fname)).absolutePath();
+}
+struct Node {
+  QString label;
+  float radius;
+  int degree;
+  QPointF pos;
+  bool neighbor = false;
+  bool warm = false;
+  float depth = 1;
+  float startRadius = 0, endRadius = 0, opacity = 1;
+};
+struct Edge {
+  int a, b;
+  int fade = 0;
+};
+} // namespace
+
+class GraphItem : public QQuickItem {
+  Q_OBJECT
+  Q_PROPERTY(QVariantList labels READ labels NOTIFY changed)
+  Q_PROPERTY(QString status READ status NOTIFY changed)
+  Q_PROPERTY(int count READ count NOTIFY changed)
+  Q_PROPERTY(bool transitioning READ transitioning NOTIFY changed)
+  Q_PROPERTY(int selected READ selected NOTIFY changed)
+  Q_PROPERTY(QColor accent MEMBER accent NOTIFY appearance)
+  Q_PROPERTY(QColor backgroundColor MEMBER backgroundColor NOTIFY appearance)
+  Q_PROPERTY(QColor nodeColor MEMBER nodeColor NOTIFY appearance)
+  Q_PROPERTY(QColor linkColor MEMBER linkColor NOTIFY appearance)
+  Q_PROPERTY(double nodeScale MEMBER nodeScale NOTIFY appearance)
+  Q_PROPERTY(double linkOpacity MEMBER linkOpacity NOTIFY appearance)
+  Q_PROPERTY(int labelLimit MEMBER labelLimit NOTIFY appearance)
+  Q_PROPERTY(int labelSize MEMBER labelSize NOTIFY appearance)
+  Q_PROPERTY(bool minimal MEMBER minimal NOTIFY appearance)
+  Q_PROPERTY(bool hoverLabelOnly MEMBER hoverLabelOnly NOTIFY appearance)
+  QProcess *worker = nullptr;
+  QByteArray incoming, pending;
+  bool busy = false;
+  bool spatial = false;
+  int liveCount = 0;
+  float progress = 1;
+  bool moving = false;
+  bool minimal = false;
+  bool hoverLabelOnly = false;
+  QVector<Node> nodes;
+  QVector<Edge> links;
+  QVector<int> order;
+  int focusIndex = -1;
+  QColor accent = QColor("#89caff");
+  QColor backgroundColor = QColor("#050810");
+  QColor nodeColor = QColor("#a6b4c8");
+  QColor linkColor = QColor("#93a5be");
+  double nodeScale = 1, linkOpacity = 0.23;
+  int labelLimit = 14, labelSize = 13;
+  QString message;
+
+  void stop() {
+    if (!worker)
+      return;
+    worker->disconnect(this);
+    worker->kill();
+    if (worker->state() != QProcess::NotRunning)
+      worker->waitForFinished(100);
+    worker->deleteLater();
+    worker = nullptr;
+  }
+  void fail() {
+    stop();
+    message = tr(
+        "Could not load the vault. Check the folder and its Markdown files.");
+    cachedLabels = makeLabels();
+    emit changed();
+  }
+  void receive() {
+    incoming += worker->readAllStandardOutput();
+    while (incoming.size() >= 4) {
+      auto size = qFromLittleEndian<quint32>(incoming.constData());
+      if (size > 64 * 1024 * 1024) {
+        fail();
+        return;
+      }
+      if (incoming.size() < size + 4)
+        return;
+      incoming.remove(0, 4);
+      if (!size) {
+        emit refresh();
+        continue;
+      }
+      if (!decode(incoming.left(size))) {
+        fail();
+        return;
+      }
+      incoming.remove(0, size);
+      busy = false;
+      update();
+      cachedLabels = makeLabels();
+      emit changed();
+      if (!pending.isEmpty())
+        dispatch();
+    }
+  }
+  bool decode(const QByteArray &bytes) {
+    if (bytes.size() < 12)
+      return false;
+    const char *p = bytes.constData();
+    auto length = qFromLittleEndian<quint32>(p);
+    int focus = qFromLittleEndian<qint32>(p + 4);
+    auto flags = qFromLittleEndian<quint32>(p + 8);
+    spatial = flags & 1;
+    const auto transition = (flags >> 1) & 1023;
+    moving = transition || (flags & (1 << 11));
+    progress = transition ? (transition - 1) / 1000.f : 1.f;
+    int stride = spatial ? 12 : 8;
+    if (length > bytes.size() - 12)
+      return false;
+    if (length) {
+      auto meta = QJsonDocument::fromJson(bytes.mid(12, length)).object();
+      if (!meta["nodes"].isArray() || !meta["links"].isArray())
+        return false;
+      QVector<Node> next;
+      QVector<Edge> edges;
+      auto changes = meta["transition"].toObject();
+      auto oldRadii = changes["radii"].toArray();
+      auto records = meta["nodes"].toArray();
+      liveCount = records.size();
+      for (auto n : changes["removed"].toArray())
+        records.append(n);
+      for (auto n : records) {
+        auto a = n.toArray();
+        if (a.size() != 3)
+          return false;
+        next.append(
+            Node{a[0].toString(), float(a[1].toDouble()), a[2].toInt(), {}});
+      }
+      for (int i = 0; i < next.size(); i++) {
+        auto &n = next[i];
+        n.warm = (qHash(n.label, 0) % 8) == 0;
+        n.startRadius = i < oldRadii.size() ? oldRadii[i].toDouble() : n.radius;
+        n.endRadius = i < liveCount ? n.radius : 0;
+      }
+      auto pairs = meta["links"].toArray();
+      int liveLinks = pairs.size();
+      for (auto l : changes["removedLinks"].toArray())
+        pairs.append(l);
+      for (auto l : pairs) {
+        auto a = l.toArray();
+        if (a.size() != 2)
+          return false;
+        int from = a[0].toInt(-1), to = a[1].toInt(-1);
+        if (from < 0 || to < 0 || from >= next.size() || to >= next.size())
+          return false;
+        edges.append({from, to, edges.size() >= liveLinks ? -1 : 0});
+      }
+      for (auto index : changes["addedLinks"].toArray()) {
+        int j = index.toInt(-1);
+        if (j < 0 || j >= liveLinks)
+          return false;
+        edges[j].fade = 1;
+      }
+      nodes.swap(next);
+      links.swap(edges);
+      order.resize(liveCount);
+      std::iota(order.begin(), order.end(), 0);
+      std::stable_sort(order.begin(), order.end(), [&](int i, int j) {
+        return nodes[i].degree > nodes[j].degree;
+      });
+    }
+    if (bytes.size() != 12 + length + stride * nodes.size() || focus < -1 ||
+        focus >= nodes.size())
+      return false;
+    focusIndex = focus;
+    p += 12 + length;
+    for (auto &n : nodes) {
+      n.pos = {qFromLittleEndian<float>(p), qFromLittleEndian<float>(p + 4)};
+      n.radius = n.startRadius + (n.endRadius - n.startRadius) * progress;
+      n.opacity = n.startRadius == 0 ? progress
+                  : n.endRadius == 0 ? 1 - progress
+                                     : 1;
+      n.neighbor = false;
+      n.depth = spatial ? qFromLittleEndian<float>(p + 8) : 1;
+      p += stride;
+    }
+    if (focus >= 0)
+      for (auto edge : links) {
+        if (edge.a == focus)
+          nodes[edge.b].neighbor = true;
+        if (edge.b == focus)
+          nodes[edge.a].neighbor = true;
+      }
+    message = nodes.isEmpty() ? tr("No Markdown notes found") : QString();
+    return true;
+  }
+  void dispatch() {
+    if (!worker || busy || pending.isEmpty())
+      return;
+    busy = true;
+    worker->write(pending);
+    pending.clear();
+  }
+
+public:
+  GraphItem() {
+    setFlag(ItemHasContents);
+    connect(this, &GraphItem::appearance, this, [this] {
+      update();
+      cachedLabels = makeLabels();
+      emit changed();
+    });
+  }
+  ~GraphItem() override { stop(); }
+  Q_INVOKABLE void start(QString path) {
+    stop();
+    liveCount = 0;
+    moving = false;
+    nodes.clear();
+    links.clear();
+    order.clear();
+    focusIndex = -1;
+    incoming.clear();
+    pending.clear();
+    busy = false;
+    message = tr("Loading graph…");
+    update();
+    cachedLabels = makeLabels();
+    emit changed();
+    auto dir = QDir(nativeDir());
+    if (path.startsWith("~/"))
+      path.replace(0, 1, QDir::homePath());
+    if (path.isEmpty())
+      path = dir.filePath("sample");
+    worker = new QProcess(this);
+    connect(worker, &QProcess::readyReadStandardOutput, this,
+            &GraphItem::receive);
+    connect(worker, &QProcess::errorOccurred, this, &GraphItem::fail);
+    connect(worker, &QProcess::finished, this, &GraphItem::fail);
+    worker->start(dir.filePath("cerebrum-worker"), {"serve", path});
+  }
+  Q_INVOKABLE void frame(double t, double x, double y, bool down, bool use3d,
+                         double yaw, double pitch, double zoom, double speed,
+                         const QVariantMap &forces, bool holdScale) {
+    if (!worker || width() < 1 || height() < 1)
+      return;
+    pending =
+        QString(
+            "%1 %2 %3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18\n")
+            .arg(width())
+            .arg(height())
+            .arg(t, 0, 'f', 3)
+            .arg(x)
+            .arg(y)
+            .arg(int(down))
+            .arg(int(use3d))
+            .arg(yaw)
+            .arg(pitch)
+            .arg(zoom)
+            .arg(nodeScale)
+            .arg(int(minimal))
+            .arg(speed)
+            .arg(forces.value("center", 100).toInt())
+            .arg(forces.value("repel", 100).toInt())
+            .arg(forces.value("link", 100).toInt())
+            .arg(forces.value("distance", 100).toInt())
+            .arg(int(holdScale))
+            .toLatin1();
+    dispatch();
+  }
+  int count() const { return liveCount; }
+  bool transitioning() const { return moving; }
+  int selected() const { return focusIndex; }
+  QString status() const { return message; }
+  QVariantList labels() const { return cachedLabels; }
+  QVariantList cachedLabels;
+  QVariantList makeLabels() const {
+    QVariantList result;
+    if (labelLimit <= 0 || (hoverLabelOnly && focusIndex < 0) || width() <= 0 ||
+        height() <= 0)
+      return result;
+    // Check only the horizontal strips a candidate touches. Dense clusters
+    // reveal their labels gradually as zoom opens up space between dots.
+    const int strip = qMax(1, labelSize * 2);
+    const int last = int(height() / strip);
+    QVector<QList<QRectF>> occupied(last + 1);
+    auto row = [&](qreal y) { return qBound(0, int(y / strip), last); };
+    auto reserve = [&](const QRectF &box) {
+      for (int j = row(box.top()); j <= row(box.bottom()); ++j)
+        occupied[j].append(box);
+    };
+    if (minimal && !hoverLabelOnly) {
+      for (const auto &n : nodes) {
+        const double r = n.radius * nodeScale + 1;
+        QRectF dot(n.pos.x() - r, n.pos.y() - r, 2 * r, 2 * r);
+        if (n.opacity >= 0.1 && boundingRect().intersects(dot))
+          reserve(dot);
+      }
+    }
+    auto add = [&](int i) {
+      const auto &n = nodes[i];
+      if (n.opacity < 0.1 || n.depth <= 0 || !boundingRect().contains(n.pos))
+        return;
+      if (spatial && i != focusIndex && n.depth < 0.94)
+        return;
+      qreal w = std::min(
+          {width(), 18.5 * labelSize, n.label.size() * 0.6 * labelSize + 16});
+      qreal h = std::ceil(1.3 * labelSize) + 5;
+      qreal y = n.pos.y() + n.radius * nodeScale + 6;
+      if (y + h + 2 > height())
+        y = n.pos.y() - n.radius * nodeScale - h - 4;
+      QRectF box(qBound(0., n.pos.x() - w / 2, std::max(0., width() - w)), y, w,
+                 h);
+      // A hovered title always wins, including at the fitted overview.
+      if (i != focusIndex) {
+        for (int j = row(box.top()); j <= row(box.bottom()); ++j)
+          for (const auto &other : std::as_const(occupied[j]))
+            if (box.intersects(other))
+              return;
+      }
+      reserve(box);
+      result.append(QVariantMap{
+          {"title", n.label},
+          {"left", box.x()},
+          {"top", y},
+          {"span", w},
+          {"active", i == focusIndex},
+          {"opacity", n.opacity},
+          {"dim", focusIndex >= 0 && !n.neighbor && i != focusIndex}});
+    };
+    if (focusIndex >= 0)
+      add(focusIndex);
+    if (hoverLabelOnly)
+      return result;
+    for (int i : order) {
+      if (result.size() >= (spatial ? qMin(7, labelLimit) : labelLimit))
+        break;
+      if (i != focusIndex)
+        add(i);
+    }
+    return result;
+  }
+signals:
+  void refresh();
+  void changed();
+  void appearance();
+
+protected:
+  void drawFlat(QSGNode *root);
+  QSGNode *updatePaintNode(QSGNode *root, UpdatePaintNodeData *) override;
+};
+
+// Run library operations separately from the long-lived graph process.
+class PresetIO : public QObject {
+  Q_OBJECT
+  QProcess process;
+
+public:
+  PresetIO() {
+    connect(&process, &QProcess::finished, this,
+            [this](int code, QProcess::ExitStatus status) {
+              auto doc =
+                  QJsonDocument::fromJson(process.readAllStandardOutput());
+              auto error =
+                  QString::fromUtf8(process.readAllStandardError()).trimmed();
+              if (code || status != QProcess::NormalExit || !doc.isObject()) {
+                emit finished({}, error.isEmpty()
+                                      ? tr("Could not read the preset library.")
+                                      : error);
+              } else
+                emit finished(doc.object().toVariantMap(), {});
+            });
+    connect(&process, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError e) {
+              if (e == QProcess::FailedToStart)
+                emit finished({}, process.errorString());
+            });
+  }
+  ~PresetIO() override {
+    process.disconnect(this);
+    if (process.state() != QProcess::NotRunning)
+      process.waitForFinished(500);
+  }
+  Q_INVOKABLE void request(const QVariantMap &command) {
+    if (process.state() != QProcess::NotRunning)
+      return;
+    process.start(QDir(nativeDir()).filePath("cerebrum-worker"), {"presets"});
+    process.write(
+        QJsonDocument::fromVariant(command).toJson(QJsonDocument::Compact));
+    process.closeWriteChannel();
+  }
+signals:
+  void finished(QVariantMap result, QString error);
+};
+
+class CerebrumPlugin : public QQmlExtensionPlugin {
+  Q_OBJECT
+  Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
+public:
+  void registerTypes(const char *uri) override {
+    qmlRegisterType<PresetIO>(uri, 1, 0, "PresetIO");
+    qmlRegisterType<GraphItem>(uri, 1, 0, "GraphItem");
+  }
+};
+#include "bridge.moc"
+
+namespace {
+QSGGeometryNode *batch(unsigned int mode) {
+  auto node = new QSGGeometryNode;
+  auto g = new QSGGeometry(QSGGeometry::defaultAttributes_ColoredPoint2D(), 0);
+  g->setDrawingMode(mode);
+  node->setGeometry(g);
+  node->setFlag(QSGNode::OwnsGeometry);
+  node->setMaterial(new QSGVertexColorMaterial);
+  node->setFlag(QSGNode::OwnsMaterial);
+  return node;
+}
+auto resizeBatch(QSGNode *node, int count) {
+  auto geometry = static_cast<QSGGeometryNode *>(node)->geometry();
+  if (geometry->vertexCount() != count)
+    geometry->allocate(count);
+  node->markDirty(QSGNode::DirtyGeometry);
+  return geometry->vertexDataAsColoredPoint2D();
+}
+void vertex(QSGGeometry::ColoredPoint2D *&v, QPointF p, QColor c,
+            double alpha) {
+  alpha = qBound(0., alpha, 1.);
+  (v++)->set(p.x(), p.y(), c.red() * alpha, c.green() * alpha, c.blue() * alpha,
+             255 * alpha);
+}
+} // namespace
+#include "flat.h"
+#include "stars.h"
+QSGNode *GraphItem::updatePaintNode(QSGNode *root, UpdatePaintNodeData *) {
+  if (nodes.isEmpty()) {
+    delete root;
+    return nullptr;
+  }
+  auto previous = static_cast<SceneRoot *>(root);
+  if (previous && (previous->space != spatial ||
+                   (spatial && (previous->background != backgroundColor ||
+                                previous->accent != accent)))) {
+    delete root;
+    root = nullptr;
+  }
+  if (!spatial) {
+    if (!root)
+      root = new SceneRoot(false, backgroundColor, accent);
+    drawFlat(root);
+    return root;
+  }
+  if (!root) {
+    root = new SceneRoot(true, backgroundColor, accent);
+    root->appendChildNode(sky(window(), backgroundColor, accent));
+    root->appendChildNode(batch(QSGGeometry::DrawLines));
+    root->appendChildNode(new QSGNode);
+  }
+  static_cast<QSGSimpleTextureNode *>(root->firstChild())
+      ->setRect(boundingRect());
+  auto e = resizeBatch(root->childAtIndex(1), links.size() * 2);
+  for (auto l : links) {
+    bool active = focusIndex == l.a || focusIndex == l.b;
+    auto color = active ? accent : linkColor;
+    double alpha = active ? 0.9 : linkOpacity * (focusIndex >= 0 ? 0.24 : 1.);
+    {
+      const auto z = qMin(nodes[l.a].depth, nodes[l.b].depth);
+      if (!active) {
+        alpha *= qBound(0., 0.65 * z * z, 1.4);
+      }
+      if (z <= 0)
+        alpha = 0;
+    }
+    if (l.fade != 0)
+      alpha *= l.fade > 0 ? progress : 1 - progress;
+    vertex(e, nodes[l.a].pos, color, alpha);
+    vertex(e, nodes[l.b].pos, color, alpha);
+  }
+  drawSprites(window(), root->lastChild(), nodes, accent, nodeColor, nodeScale,
+              focusIndex);
+  return root;
+}

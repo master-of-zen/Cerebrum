@@ -1,0 +1,9 @@
+[
+  {"name":"Obsidian","spatial":false,"background":"#23252b","node":"#bec5cd","accent":"#b4a0ff","link":"#414141","size":100,"opacity":100,"labels":100,"motion":2,"fps":20,"speed":100,"labelSize":16,"minimal":true},
+  {"name":"Graphite","spatial":false,"background":"#181b21","node":"#a6b4c8","accent":"#89caff","link":"#93a5be","size":100,"opacity":23,"labels":14,"motion":0,"fps":20,"speed":100,"labelSize":13},
+  {"name":"Fieldwork","spatial":false,"background":"#f4efe4","node":"#67746c","accent":"#ad4b2e","link":"#715e4e","size":90,"opacity":26,"labels":10,"motion":2,"fps":15,"speed":60,"labelSize":15},
+  {"name":"Tidepool","spatial":false,"background":"#072426","node":"#72b9ad","accent":"#dcf8a3","link":"#50cbb8","size":115,"opacity":32,"labels":6,"motion":0,"fps":24,"speed":70,"labelSize":12},
+  {"name":"Deep space","spatial":true,"background":"#050810","node":"#bed3fa","accent":"#89caff","link":"#89caff","size":100,"opacity":23,"labels":7,"motion":0,"fps":20,"speed":100,"labelSize":13},
+  {"name":"Rose nebula","spatial":true,"background":"#13091e","node":"#e7b6ff","accent":"#ff819b","link":"#d2a0ff","size":120,"opacity":18,"labels":0,"motion":1,"fps":24,"speed":65,"labelSize":13},
+  {"name":"Solar dust","spatial":true,"background":"#130f0b","node":"#ffda9f","accent":"#ffab57","link":"#ffd19b","size":85,"opacity":40,"labels":5,"motion":2,"fps":15,"speed":45,"labelSize":14}
+]

@@ -1,0 +1,105 @@
+"""Exercise the real framed worker using only disposable notes."""
+import json
+import os
+import select
+import struct
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+
+def read(size):
+    result = bytearray()
+    while len(result) < size:
+        assert select.select([worker.stdout], [], [], 5)[0], "worker timed out"
+        part = os.read(worker.stdout.fileno(), size - len(result))
+        assert part, "worker exited early"
+        result.extend(part)
+    return result
+
+
+def frame(spatial=False, options=""):
+    worker.stdin.write(f"900 600 0 -1 -1 0 {int(spatial)} 0 0 1 {options}\n".encode())
+    worker.stdin.flush()
+    size, = struct.unpack("<I", read(4))
+    payload = read(size)
+    length, focus, flags = struct.unpack_from("<IiI", payload)
+    assert focus == -1 and flags & 1 == spatial
+    meta = json.loads(payload[12:12+length]) if length else None
+    points = list(struct.iter_unpack("<fff" if spatial else "<ff", payload[12+length:]))
+    return meta, points, flags >> 1
+
+
+def settled(options=""):
+    time.sleep(0.95)
+    meta, points, phase = frame(options=options)
+    assert not phase and "transition" not in meta
+    assert len(points) == len(meta["nodes"])
+    return meta, points
+
+
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    with subprocess.Popen(["target/release/cerebrum-worker", "serve", folder],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        try:
+            assert frame() == ({"nodes": [], "links": []}, [], 0)
+            (root/"A.md").write_text("[[B]]")
+            (root/"B.md").write_text("")
+            assert read(4) == bytes(4)
+            meta, points, start = frame()
+            assert meta["links"] == [[0, 1]] and len(points) == 2
+            assert meta["transition"]["addedLinks"] == [0]
+            time.sleep(.15)
+            meta, points, mid = frame(True)
+            assert not meta and start < mid <= 1001 and len(points) == 2
+            _, positions = settled()
+            (root/"A.md").write_text("Plain text edit [[B]] [[Missing]]")
+            assert not select.select([worker.stdout], [], [], 0.55)[0]
+            assert frame() == (None, positions, 0)
+            (root/"A.md").write_bytes(b"\xff")
+            assert not select.select([worker.stdout], [], [], 0.65)[0]
+            assert frame() == (None, positions, 0)
+            (root/"A.md").unlink()
+            assert read(4) == bytes(4)
+            meta, points, phase = frame()
+            assert not meta["links"] and len(points) == 2 and phase
+            assert meta["transition"]["removedLinks"] == [[1, 0]]
+            assert len(meta["transition"]["removed"]) == 1
+            # Two more changes during the fade must yield the latest graph.
+            (root/"C.md").write_text("[[B]]")
+            (root/"D.md").write_text("[[C]]")
+            assert read(4) == bytes(4)
+            meta, points, phase = frame(True)
+            assert phase and len(points) == 3 and len(meta["links"]) == 2
+            meta, points = settled()
+            assert [node[0] for node in meta["nodes"]] == ["B", "C", "D"]
+            # The native bridge's full 2D request includes picking scale,
+            # minimal style, speed, four forces and the camera hold flag.
+            default = "0.6 1 1 100 100 100 100 0"
+            minimal, _, phase = frame(options=default)
+            assert not phase and minimal["nodes"][0][1] != meta["nodes"][0][1]
+            adjusted = "0.6 1 3 100 175 100 100 1"
+            meta, _, phase = frame(options=adjusted)
+            assert meta is None and phase == 1 << 10  # physics only, no fade
+            deadline = time.monotonic() + 5
+            while phase:
+                assert time.monotonic() < deadline, "physics did not settle"
+                time.sleep(0.05)
+                meta, resting, phase = frame(options=adjusted)
+                assert meta is None
+            assert frame(options=adjusted) == (None, resting, 0)
+            assert not select.select([worker.stdout], [], [], 0.15)[0]
+            (root/"E.md").write_text("[[B]]")
+            assert read(4) == bytes(4), "idle worker must wake the host"
+            meta, _, phase = frame(options=adjusted)
+            assert 1 <= phase <= 1001 and meta["transition"]["addedLinks"] == [2]
+            meta, points = settled(adjusted)
+            assert len(points) == 4 and frame(options=adjusted) == (None, points, 0)
+            worker.stdin.close()
+            assert worker.wait(timeout=3) == 0
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+print("Worker transitions, edit bursts, read-error recovery, idle wake and EOF passed")

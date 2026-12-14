@@ -1,0 +1,12 @@
+{
+  "KPackageStructure": "Plasma/Wallpaper",
+  "KPlugin": {
+    "Id": "io.github.master_of_zen.cerebrum",
+    "Name": "Cerebrum",
+    "Description": "A live graph of connections in a local Markdown vault",
+    "Icon": "preferences-desktop-wallpaper",
+    "Version": "0.1.0",
+    "License": "AGPL-3.0",
+    "Website": "https://github.com/master-of-zen/Cerebrum"
+  }
+}

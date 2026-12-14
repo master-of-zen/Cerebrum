@@ -1,0 +1,183 @@
+import QtQuick
+import "native" as Native
+
+Rectangle {
+    id: scene
+    color: "#181b21"
+    property string vault: ""
+    property bool interactive: false
+    property bool allowDrag: false
+    property bool drift: true
+    property bool spatial: false
+    property bool minimal: false
+    property var forces: ({})
+    property int motion: 0
+    property real yaw: 0
+    property real pitch: 0
+    property real zoom: 1
+    property real panX: 0
+    property real panY: 0
+    property bool holdScale: false
+    property real labelFade: minimal ? Math.max(0, Math.min(1, (zoom - 1.15) / 1.45)) : 1
+    Behavior on labelFade { NumberAnimation { duration: 160 } }
+    property bool paused: false
+    property real travel: 0
+    property bool orbiting: false
+    clip: true
+    function resetCamera() {
+        yaw = 0
+        pitch = 0
+        zoom = 1
+        panX = 0
+        panY = 0
+        holdScale = false
+        travel = 0
+        requestFrame()
+    }
+    onSpatialChanged: resetCamera()
+    onMotionChanged: { travel = 0; requestFrame() }
+    onPausedChanged: requestFrame()
+    onForcesChanged: if (ready) Qt.callLater(requestFrame)
+    onMinimalChanged: if (ready) Qt.callLater(requestFrame)
+    onSpeedChanged: if (ready) Qt.callLater(requestFrame)
+    property int fps: 20
+    property real speed: 1
+    property color nodeColor: spatial ? "#bed3fa" : "#a6b4c8"
+    property color linkColor: spatial ? "#89caff" : "#93a5be"
+    readonly property bool light: color.r*0.21+color.g*0.72+color.b*0.07 > 0.54
+    property alias accent: graph.accent
+    property real nodeScale: 1
+    property alias linkOpacity: graph.linkOpacity
+    property alias labelLimit: graph.labelLimit
+    property alias labelSize: graph.labelSize
+    readonly property alias count: graph.count
+    readonly property alias selected: graph.selected
+    readonly property alias status: graph.status
+    readonly property alias settling: graph.transitioning
+    property bool ready: false
+    property double phase: 0
+    function zoomAt(x, y, factor) {
+        const next = spatial ? Math.max(0.45, Math.min(4, zoom * factor))
+                             : Math.max(0.25, Math.min(16, zoom * factor))
+        if (!spatial) {
+            const ratio = next / zoom
+            panX += (x - width / 2 - panX) * (1 - ratio)
+            panY += (y - height / 2 - panY) * (1 - ratio)
+        }
+        zoom = next
+        requestFrame()
+    }
+    function requestFrame() {
+        if (!ready || !visible) return
+        const inside = interactive && (input.containsMouse || input.pressed)
+        const glide = spatial && motion === 1
+        const angle = yaw + (glide ? 0.32 * Math.sin(travel * 0.095) : 0)
+        const tilt = pitch + (glide ? 0.16 * Math.sin(travel * 0.14) : 0)
+        const magnification = zoom * (glide ? 1 + 0.86 * (1 - Math.cos(travel * 0.12)) : 1)
+        graph.frame(drift ? phase : 0, inside && !orbiting ? input.mouseX : -1,
+                    inside && !orbiting ? input.mouseY : -1, inside && input.pressed && !orbiting,
+                    spatial, spatial ? angle : panX, spatial ? tilt : panY, magnification,
+                    !spatial && !paused && forces.center !== undefined ? speed : 0, forces, holdScale)
+    }
+    function reload() {
+        graph.start(vault)
+        requestFrame()
+    }
+    Component.onCompleted: { ready = true; reload() }
+    onVaultChanged: if (ready) reload()
+    onWidthChanged: requestFrame()
+    onHeightChanged: requestFrame()
+    onVisibleChanged: requestFrame()
+    onInteractiveChanged: requestFrame()
+    readonly property bool moving: !paused && !input.pressed && (spatial ? motion !== 2 : drift) && count > 0
+    Timer {
+        interval: Math.ceil(1000 / Math.min(60, Math.max(1,scene.fps)))
+        running: scene.visible && (scene.moving || graph.transitioning) && !scene.status
+                 && (!scene.Window.window || scene.Window.window.visible)
+        repeat: true
+        onTriggered: {
+            if (!scene.moving) { scene.requestFrame(); return }
+            if (scene.spatial) {
+                if (scene.motion === 0) scene.yaw += scene.speed * interval * 0.000042
+                else scene.travel += scene.speed * interval / 1000
+            } else scene.phase += scene.speed * interval / 1000
+            scene.requestFrame()
+        }
+    }
+    Native.GraphItem {
+        id: graph
+        objectName: "graph"
+        backgroundColor: scene.color
+        minimal: scene.minimal
+        hoverLabelOnly: scene.minimal && scene.labelFade === 0
+        nodeScale: scene.nodeScale * (scene.spatial ? 1 : Math.sqrt(scene.zoom))
+                   * (scene.minimal ? Math.max(0.44, Math.min(width,height) / 1000) : 1)
+        nodeColor: scene.nodeColor
+        linkColor: scene.linkColor
+        anchors.fill: parent
+        onRefresh: scene.requestFrame()
+    }
+    Repeater {
+        model: graph.labels.length
+        Text {
+            required property int index
+            readonly property var entry: graph.labels[index]
+            visible: !!entry
+            text: entry?.title ?? ""
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            horizontalAlignment: Text.AlignHCenter
+            width: entry?.span ?? 0
+            x: entry?.left ?? 0
+            y: entry?.top ?? 0
+            font.pixelSize: scene.labelSize
+            font.weight: entry?.active ? Font.DemiBold : Font.Normal
+            color: scene.light ? (entry?.active ? "#101015" : "#30353c")
+                               : (entry?.active ? "#ffffff" : scene.minimal ? "#dadada" : "#bfccdb")
+            opacity: (entry?.opacity ?? 1) * (entry?.dim ? 0.3 : 1) * (entry?.active ? 1 : scene.labelFade)
+            style: Text.Outline
+            styleColor: scene.color
+        }
+    }
+    Text {
+        anchors.centerIn: parent
+        text: graph.status
+        color: "#a0afbf"
+        font.pixelSize: 15
+    }
+    MouseArea {
+        id: input
+        anchors.fill: parent
+        enabled: scene.interactive
+        hoverEnabled: enabled
+        acceptedButtons: scene.allowDrag ? Qt.LeftButton : Qt.NoButton
+        cursorShape: scene.allowDrag && scene.selected >= 0 ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.ArrowCursor
+        property point lastPoint
+        onPositionChanged: mouse => {
+            if (pressed && scene.orbiting) {
+                if (scene.spatial) {
+                    scene.yaw += (mouse.x - lastPoint.x) * 0.006
+                    scene.pitch = Math.max(-1.5, Math.min(1.5, scene.pitch - (mouse.y - lastPoint.y) * 0.006))
+                } else {
+                    scene.panX += mouse.x - lastPoint.x
+                    scene.panY += mouse.y - lastPoint.y
+                }
+                lastPoint = Qt.point(mouse.x,mouse.y)
+            }
+            scene.requestFrame()
+        }
+        onWheel: wheel => {
+            if (!scene.allowDrag) { wheel.accepted = false; return }
+            const factor = scene.spatial ? Math.exp(wheel.angleDelta.y * 0.001)
+                                         : Math.pow(1.5, wheel.angleDelta.y / 120)
+            scene.zoomAt(wheel.x, wheel.y, factor)
+        }
+        onPressed: mouse => {
+            scene.orbiting = scene.selected < 0
+            lastPoint = Qt.point(mouse.x,mouse.y)
+            scene.requestFrame()
+        }
+        onPressedChanged: if (!pressed) { scene.orbiting = false; scene.requestFrame() }
+        onContainsMouseChanged: scene.requestFrame()
+    }
+}

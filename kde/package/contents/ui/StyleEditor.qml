@@ -1,0 +1,484 @@
+import QtQuick
+import QtQuick.Layouts
+import QtQuick.Controls.Basic as C
+import QtQuick.Dialogs
+import "Styles.js" as Styles
+
+Rectangle {
+    id: editor
+    required property var library
+    readonly property var look: library.current
+    readonly property color ink: "#e6edf7"
+    readonly property color muted: "#a1b0c4"
+    readonly property color tint: "#91ceff"
+    property bool closable: true
+    property bool privatePreview: false
+    signal closed()
+    signal tuningForces()
+    signal fitRequested()
+    property string confirm: ""
+    property bool showForces: false
+    readonly property bool editingForces: showForces && !library.spatial
+    onConfirmChanged: if (confirm && closable) Qt.callLater(() => scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight))
+    readonly property string lookName: look.name
+    readonly property var personal: library.saved.find(p => p.name.toLowerCase() === nameField.text.trim().toLowerCase())
+    readonly property var original: library.choices.find(p => p.name === look.name)
+    readonly property bool modified: !original || Object.keys(look).some(k =>
+        k === "forces" ? Object.keys(look.forces).some(f => look.forces[f] !== original.forces[f])
+                       : look[k] !== original[k])
+    implicitWidth: 352
+    implicitHeight: body.implicitHeight + 32
+    radius: 16
+    color: "#fa101721"
+    border.color: "#384656"
+    clip: true
+    onLookChanged: confirm = ""
+    onLookNameChanged: Qt.callLater(syncName)
+    function syncName() {
+        nameField.text = library.saved.some(p => p.name === look.name) ? look.name : ""
+    }
+    Connections {
+        target: editor.library
+        function onSpatialChanged() { Qt.callLater(editor.syncName) }
+        function onLoaded() {
+            if (!nameField.text && !nameField.activeFocus) editor.syncName()
+        }
+    }
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            // Qt Quick embedded in System Settings has an offscreen window.
+            if (editor.visible && Qt.application.state === Qt.ApplicationActive)
+                editor.library.refresh()
+        }
+    }
+    function pick(preset) {
+        const newLayout = !preset.spatial && Object.keys(preset.forces).some(k => preset.forces[k] !== look.forces[k])
+        library.select(preset)
+        if (newLayout) fitRequested()
+        syncName()
+    }
+    component Caption: Text {
+        color: editor.muted
+        font.pixelSize: 12
+        textFormat: Text.PlainText
+    }
+    component Action: C.Button {
+        id: button
+        property bool primary: false
+        property bool warning: false
+        implicitHeight: 32
+        implicitWidth: Math.max(32, label.implicitWidth+20)
+        opacity: enabled ? 1 : 0.48
+        hoverEnabled: true
+        background: Rectangle {
+            color: button.primary ? editor.tint : button.hovered || button.activeFocus ? "#334357" : "#202d3e"
+            radius: 7
+            border.color: button.visualFocus ? editor.ink : "transparent"
+        }
+        contentItem: Caption {
+            id: label
+            color: button.primary ? "#0a1b2d" : button.warning ? "#ffacac" : editor.ink
+            font.weight: Font.Medium
+            text: button.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+    }
+    component Entry: C.TextField {
+        id: field
+        implicitHeight: 32
+        color: editor.ink
+        font.pixelSize: 12
+        placeholderTextColor: "#91a1b6"
+        leftPadding: 9
+        background: Rectangle {
+            radius: 7
+            color: "#0c121b"
+            border.color: field.activeFocus ? editor.tint : "#344256"
+        }
+    }
+    component Range: RowLayout {
+        id: range
+        required property string setting
+        required property string title
+        required property int minimum
+        required property int maximum
+        property int step: 1
+        property bool force: false
+        readonly property int amount: force ? editor.look.forces[setting] : editor.look[setting]
+        property string unit: "%"
+        Layout.fillWidth: true
+        spacing: 8
+        Caption { text: range.title; Layout.preferredWidth: 82; color: editor.ink }
+        C.Slider {
+            id: slider
+            objectName: range.setting + "Slider"
+            Accessible.name: range.title
+            Layout.fillWidth: true
+            implicitHeight: 24
+            from: range.minimum
+            to: range.maximum
+            stepSize: range.step
+            snapMode: C.Slider.SnapAlways
+            value: range.amount
+            onMoved: {
+                if (range.force) {
+                    editor.tuningForces()
+                    const next = Object.assign({},editor.look.forces)
+                    next[range.setting] = Math.round(value)
+                    editor.library.change("forces",next)
+                } else editor.library.change(range.setting,Math.round(value))
+            }
+            background: Rectangle {
+                x: slider.leftPadding
+                y: slider.height/2-2
+                width: slider.availableWidth
+                height: 4
+                radius: 2
+                color: "#344257"
+                Rectangle { width: slider.visualPosition*parent.width; height: 4; radius: 2; color: editor.tint }
+            }
+            handle: Rectangle {
+                x: slider.leftPadding + slider.visualPosition * (slider.availableWidth - width)
+                y: (slider.height-height)/2
+                width: 13; height: 13; radius: 7
+                color: slider.pressed || slider.activeFocus ? editor.ink : editor.tint
+            }
+        }
+        Caption {
+            Layout.preferredWidth: 46
+            horizontalAlignment: Text.AlignRight
+            color: editor.tint
+            text: range.amount + range.unit
+        }
+    }
+    // Catch clicks in the panel without interfering with the preview beneath it.
+    MouseArea {
+        anchors.fill: parent
+        enabled: editor.closable
+        hoverEnabled: true
+        onWheel: event => event.accepted = true
+    }
+    C.ScrollView {
+        id: scroll
+        anchors.fill: parent
+        anchors.margins: 16
+        // Plasma already provides a scrolling page around this editor.
+        wheelEnabled: editor.closable
+        contentWidth: availableWidth
+        contentHeight: body.implicitHeight
+        clip: true
+        C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+        ColumnLayout {
+            id: body
+            width: scroll.availableWidth - (scroll.contentHeight > scroll.availableHeight ? 12 : 0)
+            spacing: 9
+            RowLayout {
+                Layout.fillWidth: true
+                Caption {
+                    Layout.fillWidth: true
+                    text: editor.look.name + (editor.modified ? "  ·  Edited" : "")
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                    color: editor.ink
+                }
+                Action {
+                    objectName: "revertStyle"
+                    text: qsTr("Revert")
+                    visible: editor.modified && !!editor.original
+                    onClicked: editor.pick(editor.original)
+                }
+                Action { text: "×"; Accessible.name: qsTr("Close presets"); visible: editor.closable; onClicked: editor.closed() }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 7
+                Repeater {
+                    model: editor.library.builtins.filter(p => p.spatial === editor.library.spatial)
+                    C.Button {
+                        id: tile
+                        required property var modelData
+                        objectName: "preset" + modelData.name
+                        Accessible.name: modelData.name
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 90
+                        implicitHeight: 76
+                        padding: 0
+                        background: Rectangle {
+                            color: tile.modelData.background
+                            radius: 9
+                            border.width: 2
+                            border.color: tile.visualFocus || tile.modelData.name === editor.look.name ? editor.tint : "#344256"
+                        }
+                        contentItem: Item {
+                            Canvas {
+                                anchors.fill: parent
+                                anchors.margins: 4
+                                anchors.bottomMargin: 24
+                                onVisibleChanged: if (visible) requestPaint()
+                                onAvailableChanged: if (available) requestPaint()
+                                onWidthChanged: requestPaint()
+                                onHeightChanged: requestPaint()
+                                onPaint: {
+                                    const ctx = getContext("2d")
+                                    ctx.reset()
+                                    const p = tile.modelData
+                                    const pts = [[.11,.52],[.31,.27],[.43,.75],[.57,.40],[.83,.17],[.88,.73]]
+                                    ctx.strokeStyle = p.link
+                                    ctx.globalAlpha = p.minimal ? 1 : .56
+                                    ctx.beginPath()
+                                    for (const [a,b] of [[0,1],[0,2],[1,3],[2,3],[3,4],[3,5],[4,5]]) {
+                                        ctx.moveTo(pts[a][0]*width,pts[a][1]*height)
+                                        ctx.lineTo(pts[b][0]*width,pts[b][1]*height)
+                                    }
+                                    ctx.stroke()
+                                    ctx.globalAlpha = 1
+                                    for (let i=0;i<pts.length;i++) {
+                                        const x=pts[i][0]*width, y=pts[i][1]*height
+                                        const c=!p.minimal && (i===3 || i===1) ? p.accent : p.node
+                                        const r=(i===3 ? 4 : i===1 ? 3 : 2)*p.size/100
+                                        if(p.spatial) {
+                                            const g=ctx.createRadialGradient(x,y,0,x,y,r*3)
+                                            g.addColorStop(0,c)
+                                            g.addColorStop(1,"transparent")
+                                            ctx.fillStyle=g
+                                            ctx.fillRect(x-r*3,y-r*3,r*6,r*6)
+                                        }
+                                        ctx.beginPath()
+                                        ctx.arc(x,y,p.spatial?r*.6:r,0,Math.PI*2)
+                                        ctx.fillStyle=p.spatial?"#ffffff":c
+                                        ctx.fill()
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 8
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: tile.modelData.name
+                                color: tile.modelData.name === "Fieldwork" ? "#302922" : editor.ink
+                            }
+                        }
+                        onClicked: editor.pick(modelData)
+                    }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                visible: editor.library.saved.length > 0
+                Caption { text: qsTr("Personal") }
+                C.ComboBox {
+                    id: saved
+                    objectName: "personal"
+                    Accessible.name: qsTr("Personal presets")
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 120
+                    implicitHeight: 32
+                    font.pixelSize: 12
+                    palette.window: "#152132"
+                    palette.text: editor.ink
+                    palette.buttonText: editor.ink
+                    palette.dark: editor.muted
+                    palette.mid: "#384656"
+                    palette.highlight: "#284360"
+                    palette.highlightedText: editor.ink
+                    background: Rectangle {
+                        color: saved.down ? "#334357" : "#202d3e"
+                        border.color: saved.visualFocus ? editor.tint : "#344256"
+                        radius: 7
+                    }
+                    contentItem: Caption {
+                        leftPadding: 9
+                        text: saved.displayText
+                        color: editor.ink
+                        elide: Text.ElideRight
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    visible: editor.library.saved.length > 0
+                    model: editor.library.saved
+                    textRole: "name"
+                    currentIndex: editor.library.saved.findIndex(p => p.name === editor.look.name)
+                    displayText: currentIndex < 0 ? qsTr("Choose saved style") : currentText
+                    onActivated: i => editor.pick(model[i])
+                }
+            }
+            RowLayout {
+                visible: !editor.library.spatial
+                Layout.fillWidth: true
+                Action {
+                    objectName: "toggleAppearance"
+                    Layout.fillWidth: true
+                    primary: !editor.editingForces
+                    text: qsTr("Appearance")
+                    onClicked: editor.showForces = false
+                }
+                Action {
+                    objectName: "toggleForces"
+                    Layout.fillWidth: true
+                    primary: editor.editingForces
+                    text: qsTr("Forces")
+                    onClicked: editor.showForces = true
+                }
+            }
+            ColumnLayout {
+                visible: editor.editingForces
+                Layout.fillWidth: true
+                spacing: 9
+                Caption {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Center pulls notes inward. Repulsion pushes them apart. Attraction and link distance control how tightly connected notes cluster.")
+                }
+                Range { force:true; setting:"center"; title:qsTr("Center"); minimum:10; maximum:300; step:5 }
+                Range { force:true; setting:"repel"; title:qsTr("Repulsion"); minimum:10; maximum:300; step:5 }
+                Range { force:true; setting:"link"; title:qsTr("Attraction"); minimum:10; maximum:300; step:5 }
+                Range { force:true; setting:"distance"; title:qsTr("Link distance"); minimum:10; maximum:300; step:5 }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Action {
+                        objectName: "fitGraph"
+                        visible: editor.closable
+                        text: qsTr("Fit graph")
+                        onClicked: editor.fitRequested()
+                    }
+                    Item { Layout.fillWidth: true }
+                    Action {
+                        objectName: "resetForces"
+                        enabled: Object.keys(editor.look.forces).some(k => editor.look.forces[k] !== 100)
+                        text: qsTr("Reset forces")
+                        onClicked: {
+                            editor.library.change("forces",Styles.defaults(false).forces)
+                            editor.fitRequested()
+                        }
+                    }
+                }
+            }
+            GridLayout {
+                visible: !editor.editingForces
+                columns: 2
+                columnSpacing: 10
+                rowSpacing: 6
+                Layout.fillWidth: true
+                Repeater {
+                    model: [{key:"background",title:qsTr("Background")},{key:"accent",title:qsTr("Accent")},{key:"node",title:qsTr("Nodes")},{key:"link",title:qsTr("Links")}]
+                    ColumnLayout {
+                        id: swatch
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: 3
+                        Caption { text: swatch.modelData.title }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            C.Button {
+                                Accessible.name: swatch.modelData.title
+                                implicitWidth: 30; implicitHeight: 30
+                                background: Rectangle { color: editor.look[swatch.modelData.key]; border.color: "#637589"; radius: 7 }
+                                onClicked: {
+                                    picker.field = swatch.modelData.key
+                                    picker.selectedColor = editor.look[picker.field]
+                                    picker.open()
+                                }
+                            }
+                            Entry {
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 85
+                                objectName: swatch.modelData.key + "Hex"
+                                Accessible.name: swatch.modelData.title + " hex"
+                                text: editor.look[swatch.modelData.key]
+                                maximumLength: 7
+                                selectByMouse: true
+                                onEditingFinished: {
+                                    if (/^#?[0-9a-fA-F]{6}$/.test(text)) editor.library.change(swatch.modelData.key,"#"+text.slice(-6).toLowerCase())
+                                    text = Qt.binding(() => editor.look[swatch.modelData.key])
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Range { visible: !editor.editingForces; setting:"size"; title:qsTr("Node size"); minimum:50; maximum:250; step:5 }
+            Range { visible: !editor.editingForces; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
+            Range { visible: !editor.editingForces; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
+            Range { visible: !editor.editingForces; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }
+            RowLayout {
+                spacing: 5
+                Layout.fillWidth: true
+                Repeater {
+                    model: editor.library.spatial ? ["Slow orbit","Glide","Still"] : ["Slow drift","Settle"]
+                    Action {
+                        required property string modelData
+                        required property int index
+                        readonly property int code: index === 1 && !editor.library.spatial ? 2 : index
+                        Layout.fillWidth: true
+                        text: modelData
+                        primary: editor.look.motion === code
+                        onClicked: editor.library.change("motion",code)
+                    }
+                }
+            }
+            Range { setting:"speed"; title:qsTr("Speed"); minimum:10; maximum:300; step:5; enabled: !editor.library.spatial || editor.look.motion !== 2; opacity: enabled ? 1 : .5 }
+            Range { setting:"fps"; title:qsTr("Frame cap"); minimum:1; maximum:60; unit:" fps" }
+            Rectangle { Layout.fillWidth: true; height: 1; color: "#324156" }
+            RowLayout {
+                Layout.fillWidth: true
+                Entry {
+                    id: nameField
+                    Layout.fillWidth: true
+                    objectName: "styleName"
+                    maximumLength: 48
+                    placeholderText: qsTr("Name this preset")
+                    selectByMouse: true
+                    onTextChanged: { editor.confirm = ""; editor.library.message = "" }
+                }
+                Action {
+                    objectName: "saveStyle"
+                    primary: true
+                    text: editor.personal ? qsTr("Update") : qsTr("Save")
+                    enabled: !editor.library.busy && !editor.library.warning && nameField.text.trim().length > 0
+                    onClicked: {
+                        if (editor.personal) editor.confirm="update"
+                        else editor.library.save(nameField.text,false)
+                    }
+                }
+                Action {
+                    objectName: "deleteStyle"
+                    text: qsTr("Delete")
+                    visible: !!editor.personal
+                    warning: true
+                    onClicked: editor.confirm="delete"
+                }
+            }
+            RowLayout {
+                visible: editor.confirm !== ""
+                Layout.fillWidth: true
+                Caption { Layout.fillWidth: true; text: editor.confirm==="delete" ? qsTr("Delete preset?") : qsTr("Replace preset?") }
+                Action { objectName: "cancelAction"; text: qsTr("Cancel"); onClicked: editor.confirm="" }
+                Action {
+                    objectName: "confirmAction"
+                    text: qsTr("Confirm")
+                    warning: true
+                    enabled: !editor.library.busy
+                    onClicked: {
+                        if (editor.confirm==="delete") editor.library.remove(nameField.text.trim())
+                        else editor.library.save(nameField.text,true)
+                        editor.confirm=""
+                    }
+                }
+            }
+            Caption {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
+                text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+            }
+        }
+    }
+    ColorDialog {
+        id: picker
+        property string field: ""
+        onAccepted: editor.library.change(field,selectedColor.toString())
+    }
+}
