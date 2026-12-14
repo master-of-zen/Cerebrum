@@ -14,27 +14,32 @@ Rectangle {
     property int motion: 0
     property real yaw: 0
     property real pitch: 0
-    property real zoom: 1
+    property real flatZoom: 1
+    property real spaceZoom: 1
+    readonly property real zoom: spatial ? spaceZoom : flatZoom
     property real panX: 0
     property real panY: 0
     property bool holdScale: false
     property real labelFade: minimal ? Math.max(0, Math.min(1, (zoom - 1.15) / 1.45)) : 1
     Behavior on labelFade { NumberAnimation { duration: 160 } }
     property bool paused: false
+    property bool pulseLinks: true
     property real travel: 0
     property bool orbiting: false
     clip: true
-    function resetCamera() {
-        yaw = 0
-        pitch = 0
-        zoom = 1
-        panX = 0
-        panY = 0
-        holdScale = false
-        travel = 0
+    function resetCamera(both = false) {
+        if (both || spatial) {
+            yaw = pitch = travel = 0
+            spaceZoom = 1
+        }
+        if (both || !spatial) {
+            panX = panY = 0
+            flatZoom = 1
+            holdScale = false
+        }
         requestFrame()
     }
-    onSpatialChanged: resetCamera()
+    onSpatialChanged: if (ready) Qt.callLater(requestFrame)
     onMotionChanged: { travel = 0; requestFrame() }
     onPausedChanged: requestFrame()
     onForcesChanged: if (ready) Qt.callLater(requestFrame)
@@ -46,11 +51,20 @@ Rectangle {
     property color linkColor: spatial ? "#89caff" : "#93a5be"
     readonly property bool light: color.r*0.21+color.g*0.72+color.b*0.07 > 0.54
     property alias accent: graph.accent
+    property alias skySize: graph.skySize
     property real nodeScale: 1
     property alias linkOpacity: graph.linkOpacity
     property alias labelLimit: graph.labelLimit
     property alias labelSize: graph.labelSize
     readonly property alias count: graph.count
+    readonly property alias linkCount: graph.linkCount
+    readonly property alias addedCount: graph.addedCount
+    readonly property alias recentLinks: graph.recentLinks
+    readonly property alias sharedLayout: graph.sharedLayout
+    readonly property alias recalledLayout: graph.recalledLayout
+    readonly property alias hasChanges: graph.hasChanges
+    readonly property alias pulsing: graph.pulsing
+    function replayLinks() { graph.replayLinks() }
     readonly property alias selected: graph.selected
     readonly property alias status: graph.status
     readonly property alias settling: graph.transitioning
@@ -64,7 +78,8 @@ Rectangle {
             panX += (x - width / 2 - panX) * (1 - ratio)
             panY += (y - height / 2 - panY) * (1 - ratio)
         }
-        zoom = next
+        if (spatial) spaceZoom = next
+        else flatZoom = next
         requestFrame()
     }
     function requestFrame() {
@@ -81,7 +96,7 @@ Rectangle {
     }
     function reload() {
         graph.start(vault)
-        requestFrame()
+        resetCamera(true)
     }
     Component.onCompleted: { ready = true; reload() }
     onVaultChanged: if (ready) reload()
@@ -92,11 +107,15 @@ Rectangle {
     readonly property bool moving: !paused && !input.pressed && (spatial ? motion !== 2 : drift) && count > 0
     Timer {
         interval: Math.ceil(1000 / Math.min(60, Math.max(1,scene.fps)))
-        running: scene.visible && (scene.moving || graph.transitioning) && !scene.status
+        running: scene.visible && (scene.moving || graph.transitioning || graph.pulsing) && !scene.status
                  && (!scene.Window.window || scene.Window.window.visible)
         repeat: true
         onTriggered: {
-            if (!scene.moving) { scene.requestFrame(); return }
+            if (graph.pulsing) graph.advancePulse()
+            if (!scene.moving) {
+                if (graph.transitioning) scene.requestFrame()
+                return
+            }
             if (scene.spatial) {
                 if (scene.motion === 0) scene.yaw += scene.speed * interval * 0.000042
                 else scene.travel += scene.speed * interval / 1000
@@ -107,6 +126,7 @@ Rectangle {
     Native.GraphItem {
         id: graph
         objectName: "graph"
+        pulseEnabled: scene.pulseLinks && !scene.paused && scene.visible
         backgroundColor: scene.color
         minimal: scene.minimal
         hoverLabelOnly: scene.minimal && scene.labelFade === 0

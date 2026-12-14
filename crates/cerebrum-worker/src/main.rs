@@ -1,6 +1,7 @@
 //! Scanner and isolated desktop scene worker.
 mod presets;
 mod serve;
+mod session;
 use std::{env, io, path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "Usage: cerebrum-worker (scan|serve) <vault-directory>

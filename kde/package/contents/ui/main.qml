@@ -27,6 +27,7 @@ WallpaperItem {
         height: wallpaper.workArea.height
         vault: wallpaper.configuration.Vault
         interactive: wallpaper.configuration.Hover
+        pulseLinks: wallpaper.configuration.PulseLinks
         style: Styles.desktop(wallpaper.configuration, wallpaper.configuration.Spatial)
     }
 }

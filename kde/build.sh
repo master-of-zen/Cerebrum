@@ -21,4 +21,4 @@ if ! test -x "$moc"; then moc=moc; fi
 "$moc" $(pkg-config --cflags Qt6Quick) kde/bridge.cpp -o target/kde/bridge.moc
 c++ -O3 -std=c++20 -shared -fPIC -Itarget/kde -Ikde kde/bridge.cpp -o "$native/libcerebrum.so.new" $(pkg-config --cflags --libs Qt6Quick) -ldl
 mv "$native/libcerebrum.so.new" "$native/libcerebrum.so"
-cp kde/Preview.qml target/kde/
+cp kde/Preview.qml kde/Observatory.qml target/kde/

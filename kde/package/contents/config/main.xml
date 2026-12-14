@@ -10,6 +10,7 @@
     <entry name="Drift" type="Bool"><default>true</default></entry>
     <entry name="Fps" type="Int"><default>20</default></entry>
     <entry name="Hover" type="Bool"><default>false</default></entry>
+    <entry name="PulseLinks" type="Bool"><default>true</default></entry>
     <entry name="Background" type="Color"><default>#181b21</default></entry>
     <entry name="Accent" type="Color"><default>#89caff</default></entry>
     <entry name="NodeSize" type="Int"><default>100</default></entry>

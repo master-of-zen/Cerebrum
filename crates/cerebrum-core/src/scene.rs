@@ -24,13 +24,29 @@ impl Default for FlatView {
     }
 }
 
+/// An in-memory pose in graph units. The host matches the graph before
+/// restoring it. Camera, interaction, titles and links are deliberately absent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    pub anchors: Vec<[f32; 2]>,
+    pub forces: Forces,
+}
+
+impl Layout {
+    pub fn valid_for(&self, count: usize) -> bool {
+        self.anchors.len() == count
+            && self.forces.valid()
+            && self.anchors.iter().flatten().all(|v| v.abs() <= 1_000_000.)
+    }
+}
+
 #[derive(Clone)]
 pub struct Scene {
     pub graph: Graph,
     pub degrees: Vec<usize>,
     phases: Vec<f32>,
     anchors: Vec<Vec2>,
-    world: Vec<glam::Vec3>,
+    world: Option<Vec<glam::Vec3>>,
     pub depth: Vec<f32>,
     pub positions: Vec<Vec2>,
     pub focus: Option<usize>,
@@ -49,6 +65,23 @@ pub struct Scene {
 
 impl Scene {
     pub fn new(graph: Graph, previous: Option<&Scene>) -> Self {
+        Self::with_layout(graph, previous, None)
+    }
+
+    pub fn layout(&self) -> Layout {
+        Layout {
+            anchors: self.anchors.iter().map(Vec2::to_array).collect(),
+            forces: self.settings,
+        }
+    }
+
+    /// A 3D or paused view has a stationary layout even if it has ticks
+    /// left for the next time 2D physics runs. Never share a live grab.
+    pub fn at_rest(&self) -> bool {
+        self.dragged.is_none() && !self.settling()
+    }
+
+    pub fn with_layout(graph: Graph, previous: Option<&Scene>, saved: Option<&Layout>) -> Self {
         let n = graph.notes.len();
 
         let mut neighbors = vec![Vec::new(); n];
@@ -57,35 +90,44 @@ impl Scene {
             neighbors[b].push(a);
         }
         let degrees: Vec<_> = neighbors.iter().map(Vec::len).collect();
-        let retained: Vec<_> = graph
-            .notes
-            .iter()
-            .map(|name| {
-                previous.and_then(|old| {
-                    old.graph
-                        .notes
-                        .binary_search(name)
-                        .ok()
-                        .map(|j| old.anchors[j])
+        let saved = saved.filter(|p| p.valid_for(n));
+        let mut solver = Solver::new(&graph.links, &degrees);
+        let settings = saved.map_or_else(
+            || previous.map_or_else(Forces::default, |p| p.settings),
+            |p| p.forces,
+        );
+        let mut anchors = if let Some(layout) = saved {
+            layout.anchors.iter().copied().map(Vec2::from).collect()
+        } else {
+            let retained: Vec<_> = graph
+                .notes
+                .iter()
+                .map(|name| {
+                    previous.and_then(|old| {
+                        old.graph
+                            .notes
+                            .binary_search(name)
+                            .ok()
+                            .map(|j| old.anchors[j])
+                    })
                 })
-            })
-            .collect();
-        let mut anchors = seed(&graph, &neighbors, &retained);
+                .collect();
+            let mut anchors = seed(&graph, &neighbors, &retained);
+            let steps = if previous.is_some() {
+                38
+            } else if n < 2000 {
+                112
+            } else {
+                48
+            };
+            for step in 0..steps {
+                let alpha = (1. - step as f32 / steps as f32).powf(1.4);
+                solver.tick(&mut anchors, settings, alpha, &retained, None);
+            }
+            anchors
+        };
         if n == 1 {
             anchors[0] = Vec2::ZERO;
-        }
-        let mut solver = Solver::new(&graph.links, &degrees);
-        let settings = previous.map_or_else(Forces::default, |p| p.settings);
-        let steps = if previous.is_some() {
-            38
-        } else if n < 2000 {
-            112
-        } else {
-            48
-        };
-        for step in 0..steps {
-            let alpha = (1. - step as f32 / steps as f32).powf(1.4);
-            solver.tick(&mut anchors, settings, alpha, &retained, None);
         }
         Self {
             extent: bounds(&anchors),
@@ -94,9 +136,13 @@ impl Scene {
             solver,
             dynamic: false,
             flat: previous.map_or_else(FlatView::default, |p| p.flat),
-            remaining: if previous.is_none() && n > 1 { 80 } else { 0 },
+            remaining: if saved.is_none() && previous.is_none() && n > 1 {
+                80
+            } else {
+                0
+            },
             phases: graph.notes.iter().map(|name| phase(name)).collect(),
-            world: constellation(&graph, &anchors, &degrees),
+            world: None,
             depth: vec![1.; n],
             graph,
             degrees,
@@ -123,6 +169,9 @@ impl Scene {
         }
         if self.remaining == 0 {
             return false;
+        }
+        if ticks > 0 {
+            self.world = None;
         }
         for _ in 0..ticks.min(self.remaining) {
             let alpha = (self.remaining as f32 / 145.).powf(1.4);
@@ -188,7 +237,10 @@ impl Scene {
     fn project(&mut self, size: [f32; 2], seconds: f32, camera: Option<Camera>) {
         let size = Vec2::from(size).max(Vec2::splat(1.));
         if let Some(camera) = camera {
-            camera.project(&self.world, size, &mut self.positions, &mut self.depth);
+            let world = self
+                .world
+                .get_or_insert_with(|| constellation(&self.graph, &self.anchors, &self.degrees));
+            camera.project(world, size, &mut self.positions, &mut self.depth);
         } else {
             self.depth.fill(1.);
             let center = size * 0.5 + self.flat.pan;
@@ -241,6 +293,7 @@ impl Scene {
                 let movement = shift / self.scale(size);
                 self.anchors[i] += movement;
                 if movement.length_squared() > 0.000001 {
+                    self.world = None;
                     self.drag_moved = true;
                     self.remaining = 120;
                 }

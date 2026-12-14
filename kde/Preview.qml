@@ -4,19 +4,21 @@ import "io.github.master_of_zen.cerebrum/contents/ui"
 
 Window {
     id: preview
-    title: "Cerebrum  ·  " + scene.count + " notes  ·  P for presets  ·  H for controls"
+    title: "Cerebrum  ·  " + scene.count + " notes  ·  O for observatory  ·  P for presets  ·  H for controls"
     visible: true
     width: 1200
     height: 740
     minimumWidth: 560
     minimumHeight: 350
     color: scene.color
-    property bool panelOpen: false
+    property string vault: Qt.application.arguments[Qt.application.arguments.length-1]
+    property string panel: ""
+    readonly property bool panelOpen: panel !== ""
     property bool controlsPinned: false
-    function togglePanel() {
-        panelOpen = !panelOpen
-        if (panelOpen) library.refresh()
-        else scene.forceActiveFocus()
+    function togglePanel(name = "") {
+        panel = name === panel ? "" : name
+        if (panel === "presets") library.refresh()
+        scene.forceActiveFocus()
     }
     property int lastFlatLabels: 14
     property int lastSpaceLabels: 7
@@ -39,23 +41,26 @@ Window {
     StyledScene {
         id: scene
         anchors.fill: parent
-        // Give the fitted 2D graph its own space beside the editor.
-        property real editing: preview.panelOpen && !spatial ? 1 : 0
+        // Keep the fitted graph clear of either side panel.
+        property real editing: preview.panelOpen ? 1 : 0
         Behavior on editing { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        anchors.rightMargin: Math.round(editing * (editor.width + 32))
+        anchors.rightMargin: Math.round(editing * ((observatory.visible ? observatory.width : editor.width) + 32))
         anchors.bottomMargin: toolbar.visible ? Math.round(editing * 72) : 0
+        clip: !spatial
+        skySize: Qt.size(preview.width, preview.height)
         interactive: true
         allowDrag: true
         style: library.current
         hideLabels: Qt.application.arguments.includes("--no-labels")
-        vault: Qt.application.arguments[Qt.application.arguments.length-1]
+        vault: preview.vault
         focus: true
         Keys.onSpacePressed: paused = !paused
         Keys.onEscapePressed: preview.panelOpen ? preview.togglePanel() : Qt.quit()
         Keys.onPressed: event => {
             switch (event.key) {
             case Qt.Key_L: preview.toggleLabels(); break
-            case Qt.Key_P: preview.togglePanel(); break
+            case Qt.Key_P: preview.togglePanel("presets"); break
+            case Qt.Key_O: preview.togglePanel("observatory"); break
             case Qt.Key_H:
                 if (toolbar.visible && toolbar.opacity > 0.5) {
                     preview.controlsPinned = false
@@ -78,7 +83,7 @@ Window {
         id: editor
         library: library
         privatePreview: scene.hideLabels
-        visible: preview.panelOpen
+        visible: preview.panel === "presets"
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.margins: 16
@@ -89,13 +94,27 @@ Window {
         Keys.onEscapePressed: preview.togglePanel()
         Keys.forwardTo: [scene]
     }
+    Observatory {
+        id: observatory
+        graph: scene
+        visible: preview.panel === "observatory"
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 16
+        heightLimit: preview.height - (toolbar.visible ? 84 : 32)
+        onClosed: preview.togglePanel()
+        Keys.onEscapePressed: preview.togglePanel()
+        Keys.forwardTo: [scene]
+    }
     // Keep the fitted graph clear. The toolbar is only part of the preview.
     Timer { id: welcome; interval: 1600; running: true }
     Item {
+        // Observe the full strip even when a button underneath accepts hover.
+        z: 1
         anchors.bottom: parent.bottom
         width: parent.width
         height: 82
-        HoverHandler { id: nearControls }
+        HoverHandler { id: nearControls; blocking: false }
     }
     Rectangle {
         id: toolbar
@@ -117,14 +136,16 @@ Window {
             anchors.centerIn: parent
             spacing: 3
             Repeater {
-                model: ["2D", "3D", "Slow orbit", "Glide", "Still", "Labels", scene.paused ? "Resume" : "Pause", "Reset", "Presets"]
+                model: ["2D", "3D", "Slow orbit", "Glide", "Still", "Labels", scene.paused ? "Resume" : "Pause", "Reset", "Presets", "Observatory"]
                 Rectangle {
                     required property string modelData
                     required property int index
+                    objectName: "toolbar" + modelData
                     visible: (scene.spatial || index < 2 || index >= 5) && (index !== 5 || !Qt.application.arguments.includes("--no-labels"))
                     readonly property bool active: index < 2 ? index === Number(scene.spatial)
                         : index < 5 ? index === scene.motion + 2
-                        : index === 5 ? scene.labelLimit > 0 : index === 8 && preview.panelOpen
+                        : index === 5 ? scene.labelLimit > 0
+                        : index === 8 ? preview.panel === "presets" : index === 9 && preview.panel === "observatory"
                     color: active ? "#23415e" : mouse.containsMouse ? "#2e3848" : "transparent"
                     height: 32
                     width: caption.implicitWidth + 20
@@ -148,7 +169,7 @@ Window {
                             else if (index === 5) preview.toggleLabels()
                             else if (index === 6) scene.paused = !scene.paused
                             else if(index===7) scene.resetCamera()
-                            else preview.togglePanel()
+                            else preview.togglePanel(index === 8 ? "presets" : "observatory")
                         }
                     }
                 }

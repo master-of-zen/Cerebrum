@@ -1,3 +1,4 @@
+use crate::session::{self, Key, Memory};
 use cerebrum_core::{
     forces::Forces,
     load_vault,
@@ -16,8 +17,22 @@ use std::{
 enum Message {
     Frame(String),
     Change,
-    Loaded(Option<Box<Scene>>),
+    Loaded(Option<Box<Refresh>>),
     Exit,
+}
+
+struct Refresh {
+    scene: Scene,
+    id: Key,
+    recalled: bool,
+}
+
+#[derive(Default)]
+struct Changes {
+    shared: bool,
+    recalled: bool,
+    revision: u32,
+    added: Vec<usize>,
 }
 
 pub fn run(root: PathBuf) -> io::Result<()> {
@@ -59,7 +74,16 @@ pub fn run(root: PathBuf) -> io::Result<()> {
         }
         let _ = tx.send(Message::Exit);
     });
-    let mut scene = Scene::new(load_vault(&root)?, None);
+    let graph = load_vault(&root)?;
+    let memory = Memory::default();
+    let mut layout_id = session::key(&graph);
+    let mut changes = Changes::default();
+    let mut scene = {
+        let initial = memory.join(&root, layout_id, graph.notes.len());
+        changes.shared = initial.is_some();
+        Scene::with_layout(graph, None, initial.as_ref())
+    };
+    let mut layout_dirty = true;
     let mut topology = true;
     let mut last_step = Instant::now();
     let mut accumulator = 0f32;
@@ -102,13 +126,20 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 let root = root.clone();
                 let previous = scene.clone();
                 let sender = events.clone();
+                let local = memory.clone();
                 thread::spawn(move || {
                     let next = match load_vault(root) {
                         Ok(graph)
                             if graph.notes != previous.graph.notes
                                 || graph.links != previous.graph.links =>
                         {
-                            Some(Box::new(Scene::new(graph, Some(&previous))))
+                            let id = session::key(&graph);
+                            let saved = local.recall(id);
+                            Some(Box::new(Refresh {
+                                scene: Scene::with_layout(graph, Some(&previous), saved.as_deref()),
+                                id,
+                                recalled: saved.is_some(),
+                            }))
                         }
                         Err(_) => {
                             eprintln!("Refresh failed. Keeping previous graph.");
@@ -125,8 +156,14 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     deadline = Some(Instant::now() + Duration::from_millis(250));
                 }
                 if let Some(next) = result {
-                    let old = std::mem::replace(&mut scene, *next);
-                    animation = Some((Transition::new(old, &mut scene), Instant::now()));
+                    layout_id = next.id;
+                    layout_dirty = true;
+                    let old = std::mem::replace(&mut scene, next.scene);
+                    let transition = Transition::new(old, &mut scene);
+                    changes.recalled = next.recalled;
+                    changes.revision = changes.revision.wrapping_add(1);
+                    changes.added.clone_from(&transition.added_links);
+                    animation = Some((transition, Instant::now()));
                     topology = true;
                     // Wake the host even if the camera has settled to idle.
                     out.write_all(&0u32.to_le_bytes())?;
@@ -177,7 +214,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     return Err(io::Error::other("invalid graph settings"));
                 }
                 scene.node_scale = scale;
-                scene.hold_scale(hold_scale && camera.is_none());
+                scene.hold_scale(hold_scale);
                 if scene.flat.minimal != minimal {
                     scene.flat.minimal = minimal;
                     topology = true;
@@ -218,7 +255,22 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     scene.frame([w, h], t, pointer, down > 0., camera);
                     None
                 };
-                send(&mut out, &scene, topology, camera.is_some(), tween)?;
+                if !scene.at_rest() {
+                    layout_dirty = true;
+                } else if layout_dirty {
+                    // A transition interpolates screen positions only. Its
+                    // destination anchors are ready for a newly opened view.
+                    memory.remember(layout_id, scene.layout());
+                    layout_dirty = false;
+                }
+                send(
+                    &mut out,
+                    &scene,
+                    topology,
+                    camera.is_some(),
+                    tween,
+                    &changes,
+                )?;
                 topology = false;
             }
         }
@@ -235,6 +287,7 @@ fn send(
     topology: bool,
     spatial: bool,
     tween: Option<(&Transition, f32)>,
+    changes: &Changes,
 ) -> io::Result<()> {
     let mut meta = Vec::new();
     if topology {
@@ -249,6 +302,18 @@ fn send(
             })
             .collect();
         let mut packet = json!({"nodes":nodes,"links":scene.graph.links});
+        if changes.shared {
+            packet["sharedLayout"] = true.into();
+        }
+        if changes.revision != 0 {
+            packet["revision"] = changes.revision.into();
+            packet["recalled"] = changes.recalled.into();
+            // A very low frame cap can skip the entire transition. Keep the
+            // last additions available to the local renderer until the next edit.
+            if tween.is_none() {
+                packet["addedLinks"] = json!(changes.added);
+            }
+        }
         if let Some((transition, _)) = tween {
             let radii: Vec<_> = transition
                 .previous

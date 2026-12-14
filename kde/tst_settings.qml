@@ -51,6 +51,8 @@ Item {
             compare(library.current.motion,1)
             compare(library.current.labels,7)
             compare(config.cfg_Fps,20)
+            verify(config.cfg_PulseLinks)
+            config.cfg_PulseLinks = false
             library.select(library.choices[2])
             tryCompare(library.current,"name","Solar dust")
             compare(JSON.parse(config.cfg_SpaceStyle).name,"Solar dust")
@@ -62,6 +64,8 @@ Item {
             wait(30)
             compare(JSON.parse(config.cfg_FlatStyle).fps,12)
             compare(JSON.parse(config.cfg_SpaceStyle).fps,15)
+            verify(!config.cfg_PulseLinks)
+            verify(!("pulseLinks" in JSON.parse(config.cfg_FlatStyle)))
             compare(config.cfg_Vault,"~/Notes")
             config.destroy()
         }

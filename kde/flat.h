@@ -88,11 +88,26 @@ void quad(FlatVertex *&out, FlatVertex a, FlatVertex b, FlatVertex c,
   *out++ = c;
   *out++ = d;
 }
+void disc(FlatVertex *&out, QPointF position, float radius, double dpr,
+          const FlatInk &ink, bool ring = false) {
+  const float r = radius + (ring ? 1.2f : .5f);
+  auto corner = [&](float x, float y) {
+    return ink.vertex(position + QPointF(x, y) / dpr, x, y,
+                      ring ? -radius : radius);
+  };
+  quad(out, corner(-r, -r), corner(r, -r), corner(r, r), corner(-r, r));
+}
 } // namespace
 
 void GraphItem::drawFlat(QSGNode *root) {
   const double dpr = window()->effectiveDevicePixelRatio();
-  const int count = links.size() + nodes.size();
+  // The moving point follows the directed edge. Several new links at the
+  // same note share an expanding ring so its brightness stays bounded.
+  const int dots = links.size();
+  const int rings = dots + (strength > 0 ? added.size() : 0);
+  const int notes = rings + (strength > 0 ? endpoints.size() : 0);
+  const int count = notes + nodes.size();
+  const double travel = pulseAge * pulseAge * (3 - 2 * pulseAge);
   // Bound individual batches for Qt backends with 16-bit element indices.
   constexpr int chunk = 10000;
   const int batches = (count + chunk - 1) / chunk;
@@ -118,11 +133,30 @@ void GraphItem::drawFlat(QSGNode *root) {
           active ? 0.95 : linkOpacity * (focusIndex >= 0 ? 0.22 : 1.);
       if (l.fade)
         alpha *= l.fade > 0 ? progress : 1. - progress;
-      const FlatInk ink(active ? accent : linkColor, alpha);
-      quad(out, ink.vertex(a - n, 0, -1, .5), ink.vertex(b - n, 0, -1, .5),
-           ink.vertex(b + n, 0, 1, .5), ink.vertex(a + n, 0, 1, .5));
+      const double flash = l.recent ? strength : 0.;
+      const FlatInk ink(active ? accent
+                               : pulseTint(linkColor, accent, flash * .9),
+                        std::lerp(alpha, .95, flash));
+      const float radius = .5 + .35 * flash * dpr;
+      const float pad = radius + .5;
+      const auto normal = n * pad;
+      quad(out, ink.vertex(a - normal, 0, -pad, radius),
+           ink.vertex(b - normal, 0, -pad, radius),
+           ink.vertex(b + normal, 0, pad, radius),
+           ink.vertex(a + normal, 0, pad, radius));
+    } else if (j < rings) {
+      const auto &link = links[added[j - dots]];
+      const QPointF position =
+          nodes[link.a].pos * (1 - travel) + nodes[link.b].pos * travel;
+      disc(out, position, 2.2 * dpr, dpr,
+           FlatInk(pulseTint(accent, nodeColor, .32), strength));
+    } else if (j < notes) {
+      const auto &n = nodes[endpoints[j - rings]];
+      const float radius = (nodeScale * n.radius + 2. + 10. * pulseAge) * dpr;
+      disc(out, n.pos, radius, dpr, FlatInk(accent, strength * n.opacity * .64),
+           true);
     } else {
-      const int i = j - links.size();
+      const int i = j - notes;
       const auto &n = nodes[i];
       const bool focus = (i == focusIndex);
       const bool hub =
@@ -131,13 +165,12 @@ void GraphItem::drawFlat(QSGNode *root) {
       const QColor color = focus                 ? QColor(244, 250, 255)
                            : (hub || n.neighbor) ? accent
                                                  : nodeColor;
-      const FlatInk ink(color, n.opacity * (dim ? 0.32 : 1.));
-      const float radius = nodeScale * n.radius * dpr * (focus ? 1.3 : 1.);
-      const float r = radius + .5f;
-      auto corner = [&](float x, float y) {
-        return ink.vertex(n.pos + QPointF(x, y) / dpr, x, y, radius);
-      };
-      quad(out, corner(-r, -r), corner(r, -r), corner(r, r), corner(-r, r));
+      const double flash = n.recent && !focus ? strength : 0.;
+      const FlatInk ink(pulseTint(color, accent, flash * .82),
+                        n.opacity * (dim ? 0.32 : 1.));
+      const float radius =
+          nodeScale * n.radius * dpr * (focus ? 1.3 : 1. + .24 * flash);
+      disc(out, n.pos, radius, dpr, ink);
     }
   }
 }

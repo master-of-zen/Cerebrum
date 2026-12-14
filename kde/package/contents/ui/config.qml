@@ -17,6 +17,7 @@ Kirigami.FormLayout {
     property alias cfg_Vault: path.text
     property alias cfg_Spatial: spatial.checked
     property alias cfg_Hover: hover.checked
+    property alias cfg_PulseLinks: pulses.checked
     property string cfg_FlatStyle: ""
     property string cfg_SpaceStyle: ""
 
@@ -66,6 +67,7 @@ Kirigami.FormLayout {
     }
     Controls.CheckBox { id: spatial; text: qsTr("3D constellation") }
     Controls.CheckBox { id: hover; text: qsTr("Highlight neighbors on hover") }
+    Controls.CheckBox { id: pulses; checked: true; text: qsTr("Pulse new links") }
     StyleEditor {
         id: editor
         library: styles

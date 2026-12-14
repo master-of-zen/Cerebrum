@@ -88,7 +88,7 @@ struct SpriteBatch : QSGGeometryNode {
 
 void drawSprites(QQuickWindow *window, QSGNode *group,
                  const QVector<Node> &nodes, QColor accent, QColor nodeColor,
-                 double scale, int focus) {
+                 double scale, int focus, double strength) {
   QVector<int> indices;
   for (int i = 0; i < nodes.size(); i++)
     if (nodes[i].depth > 0)
@@ -127,8 +127,11 @@ void drawSprites(QQuickWindow *window, QSGNode *group,
     double intensity = std::clamp(0.8 * n.depth * n.depth, 0.2, 1.);
     if (focus >= 0)
       intensity = (i == focus || n.neighbor) ? 1. : 0.25;
+    const double flash = n.recent ? strength : 0.;
+    intensity = std::lerp(intensity, 1., flash);
     int row = qBound(0, int(intensity * 8), 7);
-    double radius = scale * n.radius * 5.6 * n.depth * (i == focus ? 1.55 : 1.);
+    double radius = scale * n.radius * 5.6 * n.depth *
+                    (i == focus ? 1.55 : 1. + .48 * flash);
     auto corner = [&](float dx, float dy) {
       auto p = n.pos + QPointF(2 * dx - 1, 2 * dy - 1) * radius;
       (v++)->set(p.x(), p.y(), (col + 0.005 + 0.99 * dx) / 4.,

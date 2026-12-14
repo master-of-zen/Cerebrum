@@ -1,5 +1,6 @@
 // Qt Quick adapter. The worker owns vault access, simulation and hit testing.
 #include <QDir>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -33,29 +34,47 @@ struct Node {
   QPointF pos;
   bool neighbor = false;
   bool warm = false;
+  bool recent = false;
   float depth = 1;
   float startRadius = 0, endRadius = 0, opacity = 1;
 };
 struct Edge {
   int a, b;
   int fade = 0;
+  bool recent = false;
 };
+QColor pulseTint(QColor base, QColor tint, double weight) {
+  if (weight <= 0)
+    return base;
+  return QColor::fromRgbF(std::lerp(base.redF(), tint.redF(), weight),
+                          std::lerp(base.greenF(), tint.greenF(), weight),
+                          std::lerp(base.blueF(), tint.blueF(), weight));
+}
 } // namespace
 
 class GraphItem : public QQuickItem {
   Q_OBJECT
   Q_PROPERTY(QVariantList labels READ labels NOTIFY changed)
   Q_PROPERTY(QString status READ status NOTIFY changed)
-  Q_PROPERTY(int count READ count NOTIFY changed)
+  Q_PROPERTY(int count READ count NOTIFY sessionChanged)
+  Q_PROPERTY(int linkCount READ linkCount NOTIFY sessionChanged)
+  Q_PROPERTY(int addedCount READ addedCount NOTIFY sessionChanged)
+  Q_PROPERTY(bool sharedLayout READ sharedLayout NOTIFY sessionChanged)
+  Q_PROPERTY(bool recalledLayout READ recalledLayout NOTIFY sessionChanged)
+  Q_PROPERTY(bool hasChanges READ hasChanges NOTIFY sessionChanged)
+  Q_PROPERTY(QVariantList recentLinks READ recentLinks NOTIFY sessionChanged)
+  Q_PROPERTY(bool pulseEnabled MEMBER pulseEnabled NOTIFY appearance)
+  Q_PROPERTY(bool pulsing READ pulsing NOTIFY pulseChanged)
   Q_PROPERTY(bool transitioning READ transitioning NOTIFY changed)
   Q_PROPERTY(int selected READ selected NOTIFY changed)
   Q_PROPERTY(QColor accent MEMBER accent NOTIFY appearance)
   Q_PROPERTY(QColor backgroundColor MEMBER backgroundColor NOTIFY appearance)
+  Q_PROPERTY(QSizeF skySize MEMBER skySize NOTIFY appearance)
   Q_PROPERTY(QColor nodeColor MEMBER nodeColor NOTIFY appearance)
   Q_PROPERTY(QColor linkColor MEMBER linkColor NOTIFY appearance)
   Q_PROPERTY(double nodeScale MEMBER nodeScale NOTIFY appearance)
   Q_PROPERTY(double linkOpacity MEMBER linkOpacity NOTIFY appearance)
-  Q_PROPERTY(int labelLimit MEMBER labelLimit NOTIFY appearance)
+  Q_PROPERTY(int labelLimit MEMBER labelLimit NOTIFY labelLimitChanged)
   Q_PROPERTY(int labelSize MEMBER labelSize NOTIFY appearance)
   Q_PROPERTY(bool minimal MEMBER minimal NOTIFY appearance)
   Q_PROPERTY(bool hoverLabelOnly MEMBER hoverLabelOnly NOTIFY appearance)
@@ -64,6 +83,13 @@ class GraphItem : public QQuickItem {
   bool busy = false;
   bool spatial = false;
   int liveCount = 0;
+  int liveLinkCount = 0;
+  qint64 revision = 0;
+  bool shared = false, recalled = false;
+  QVector<int> added, endpoints;
+  bool pulseEnabled = true;
+  QElapsedTimer pulseClock;
+  double pulseAge = 1, strength = 0;
   float progress = 1;
   bool moving = false;
   bool minimal = false;
@@ -74,13 +100,24 @@ class GraphItem : public QQuickItem {
   int focusIndex = -1;
   QColor accent = QColor("#89caff");
   QColor backgroundColor = QColor("#050810");
+  QSizeF skySize;
   QColor nodeColor = QColor("#a6b4c8");
   QColor linkColor = QColor("#93a5be");
   double nodeScale = 1, linkOpacity = 0.23;
   int labelLimit = 14, labelSize = 13;
   QString message;
 
+  void stopPulse() {
+    if (!pulseClock.isValid())
+      return;
+    pulseClock.invalidate();
+    strength = 0;
+    pulseAge = 1;
+    emit pulseChanged();
+    update();
+  }
   void stop() {
+    stopPulse();
     if (!worker)
       return;
     worker->disconnect(this);
@@ -139,18 +176,22 @@ class GraphItem : public QQuickItem {
     int stride = spatial ? 12 : 8;
     if (length > bytes.size() - 12)
       return false;
+    bool newRevision = false;
     if (length) {
-      auto meta = QJsonDocument::fromJson(bytes.mid(12, length)).object();
+      const auto meta = QJsonDocument::fromJson(bytes.mid(12, length)).object();
       if (!meta["nodes"].isArray() || !meta["links"].isArray())
         return false;
       QVector<Node> next;
       QVector<Edge> edges;
-      auto changes = meta["transition"].toObject();
+      const auto changes = meta["transition"].toObject();
       auto oldRadii = changes["radii"].toArray();
       auto records = meta["nodes"].toArray();
-      liveCount = records.size();
+      const int nextCount = records.size();
       for (auto n : changes["removed"].toArray())
         records.append(n);
+      if (bytes.size() != 12 + length + stride * records.size() || focus < -1 ||
+          focus >= records.size())
+        return false;
       for (auto n : records) {
         auto a = n.toArray();
         if (a.size() != 3)
@@ -162,7 +203,7 @@ class GraphItem : public QQuickItem {
         auto &n = next[i];
         n.warm = (qHash(n.label, 0) % 8) == 0;
         n.startRadius = i < oldRadii.size() ? oldRadii[i].toDouble() : n.radius;
-        n.endRadius = i < liveCount ? n.radius : 0;
+        n.endRadius = i < nextCount ? n.radius : 0;
       }
       auto pairs = meta["links"].toArray();
       int liveLinks = pairs.size();
@@ -173,16 +214,39 @@ class GraphItem : public QQuickItem {
         if (a.size() != 2)
           return false;
         int from = a[0].toInt(-1), to = a[1].toInt(-1);
-        if (from < 0 || to < 0 || from >= next.size() || to >= next.size())
+        const int limit = edges.size() < liveLinks ? nextCount : next.size();
+        if (from < 0 || to < 0 || from >= limit || to >= limit)
           return false;
         edges.append({from, to, edges.size() >= liveLinks ? -1 : 0});
       }
-      for (auto index : changes["addedLinks"].toArray()) {
+      QVector<int> newLinks, newEndpoints;
+      const auto additions = changes.isEmpty()
+                                 ? meta["addedLinks"].toArray()
+                                 : changes["addedLinks"].toArray();
+      for (auto index : additions) {
         int j = index.toInt(-1);
-        if (j < 0 || j >= liveLinks)
+        if (j < 0 || j >= liveLinks || edges[j].recent)
           return false;
-        edges[j].fade = 1;
+        auto &edge = edges[j];
+        if (!changes.isEmpty())
+          edge.fade = 1;
+        newLinks.append(j);
+        edge.recent = true;
+        for (const int point : {edge.a, edge.b}) {
+          if (!next[point].recent)
+            newEndpoints.append(point);
+          next[point].recent = true;
+        }
       }
+      const qint64 nextRevision = meta["revision"].toInteger();
+      newRevision = nextRevision != revision;
+      revision = nextRevision;
+      shared = meta["sharedLayout"].toBool();
+      recalled = meta["recalled"].toBool();
+      liveCount = nextCount;
+      liveLinkCount = liveLinks;
+      added.swap(newLinks);
+      endpoints.swap(newEndpoints);
       nodes.swap(next);
       links.swap(edges);
       order.resize(liveCount);
@@ -190,10 +254,10 @@ class GraphItem : public QQuickItem {
       std::stable_sort(order.begin(), order.end(), [&](int i, int j) {
         return nodes[i].degree > nodes[j].degree;
       });
-    }
-    if (bytes.size() != 12 + length + stride * nodes.size() || focus < -1 ||
-        focus >= nodes.size())
+    } else if (bytes.size() != 12 + stride * nodes.size() || focus < -1 ||
+               focus >= nodes.size()) {
       return false;
+    }
     focusIndex = focus;
     p += 12 + length;
     for (auto &n : nodes) {
@@ -214,6 +278,12 @@ class GraphItem : public QQuickItem {
           nodes[edge.a].neighbor = true;
       }
     message = nodes.isEmpty() ? tr("No Markdown notes found") : QString();
+    if (length)
+      emit sessionChanged();
+    if (newRevision) {
+      stopPulse();
+      replayLinks();
+    }
     return true;
   }
   void dispatch() {
@@ -227,7 +297,12 @@ class GraphItem : public QQuickItem {
 public:
   GraphItem() {
     setFlag(ItemHasContents);
+    connect(this, &GraphItem::labelLimitChanged, this, &GraphItem::appearance);
+    connect(this, &GraphItem::labelLimitChanged, this,
+            &GraphItem::sessionChanged);
     connect(this, &GraphItem::appearance, this, [this] {
+      if (!pulseEnabled)
+        stopPulse();
       update();
       cachedLabels = makeLabels();
       emit changed();
@@ -237,6 +312,11 @@ public:
   Q_INVOKABLE void start(QString path) {
     stop();
     liveCount = 0;
+    liveLinkCount = 0;
+    shared = recalled = false;
+    revision = 0;
+    added.clear();
+    endpoints.clear();
     moving = false;
     nodes.clear();
     links.clear();
@@ -246,6 +326,7 @@ public:
     pending.clear();
     busy = false;
     message = tr("Loading graph…");
+    emit sessionChanged();
     update();
     cachedLabels = makeLabels();
     emit changed();
@@ -291,6 +372,47 @@ public:
     dispatch();
   }
   int count() const { return liveCount; }
+  int linkCount() const { return liveLinkCount; }
+  int addedCount() const { return added.size(); }
+  bool sharedLayout() const { return shared; }
+  bool recalledLayout() const { return recalled; }
+  bool hasChanges() const { return revision != 0; }
+  QVariantList recentLinks() const {
+    QVariantList result;
+    if (labelLimit <= 0)
+      return result;
+    for (int j : added) {
+      const auto &edge = links[j];
+      result.append(QVariantMap{{"source", nodes[edge.a].label},
+                                {"target", nodes[edge.b].label}});
+      if (result.size() == 4)
+        break;
+    }
+    return result;
+  }
+  bool pulsing() const { return pulseClock.isValid(); }
+  Q_INVOKABLE void replayLinks() {
+    if (!pulseEnabled || added.isEmpty())
+      return;
+    pulseClock.start();
+    pulseAge = strength = 0;
+    emit pulseChanged();
+    update();
+  }
+  Q_INVOKABLE void advancePulse() {
+    if (!pulsing())
+      return;
+    pulseAge = pulseClock.elapsed() / 1650.;
+    if (pulseAge >= 1) {
+      stopPulse();
+      return;
+    }
+    // A single, bounded, frame-capped pulse. No worker round trip for replay.
+    // Keep simultaneous imports gentle while still tracing every new link.
+    const double gain = std::sqrt(24. / std::max<qsizetype>(24, added.size()));
+    strength = gain * std::pow(std::sin(pulseAge * 3.141592653589793), 2);
+    update();
+  }
   bool transitioning() const { return moving; }
   int selected() const { return focusIndex; }
   QString status() const { return message; }
@@ -365,6 +487,9 @@ public:
 signals:
   void refresh();
   void changed();
+  void sessionChanged();
+  void pulseChanged();
+  void labelLimitChanged();
   void appearance();
 
 protected:
@@ -477,27 +602,30 @@ QSGNode *GraphItem::updatePaintNode(QSGNode *root, UpdatePaintNodeData *) {
     root->appendChildNode(batch(QSGGeometry::DrawLines));
     root->appendChildNode(new QSGNode);
   }
+  // The preview can reserve space for a panel while the star field stays
+  // full bleed. The wallpaper always uses the item's own bounds.
   static_cast<QSGSimpleTextureNode *>(root->firstChild())
-      ->setRect(boundingRect());
+      ->setRect(QRectF(QPointF(), skySize.expandedTo(boundingRect().size())));
   auto e = resizeBatch(root->childAtIndex(1), links.size() * 2);
   for (auto l : links) {
     bool active = focusIndex == l.a || focusIndex == l.b;
     auto color = active ? accent : linkColor;
     double alpha = active ? 0.9 : linkOpacity * (focusIndex >= 0 ? 0.24 : 1.);
-    {
-      const auto z = qMin(nodes[l.a].depth, nodes[l.b].depth);
-      if (!active) {
-        alpha *= qBound(0., 0.65 * z * z, 1.4);
-      }
-      if (z <= 0)
-        alpha = 0;
-    }
+    const auto z = qMin(nodes[l.a].depth, nodes[l.b].depth);
+    if (!active)
+      alpha *= qBound(0., 0.65 * z * z, 1.4);
     if (l.fade != 0)
       alpha *= l.fade > 0 ? progress : 1 - progress;
+    if (l.recent) {
+      color = pulseTint(color, accent, strength);
+      alpha = std::lerp(alpha, .96, strength);
+    }
+    if (z <= 0)
+      alpha = 0;
     vertex(e, nodes[l.a].pos, color, alpha);
     vertex(e, nodes[l.b].pos, color, alpha);
   }
   drawSprites(window(), root->lastChild(), nodes, accent, nodeColor, nodeScale,
-              focusIndex);
+              focusIndex, strength);
   return root;
 }

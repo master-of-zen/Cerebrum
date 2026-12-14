@@ -33,21 +33,49 @@ edge to reveal the controls in the minimal view, or use the keyboard.
 
 | Control | Action |
 | --- | --- |
-| 2 / 3 | Switch between 2D and 3D |
+| 2 / 3 | Switch between 2D and 3D, retaining each camera's zoom |
+| O | Open or close the Observatory and replay the latest new links |
 | P | Open or close the preset editor |
 | M | Cycle Slow orbit, Glide, and Still in 3D |
 | Space | Pause or resume motion and force simulation |
 | Hover / drag a note | Highlight neighbors or pull the note and its connections |
 | Drag empty space | Pan in 2D or rotate in 3D |
 | Scroll / + / − | Zoom at the pointer with the wheel, or at the center with the keyboard |
-| R | Reset the camera and fit the whole graph in 2D |
+| R | Reset the active camera and fit the whole graph in 2D |
 | L / H | Toggle titles or switch between a pinned and hidden toolbar |
-| Esc | Close the editor, then the preview |
+| Esc | Close the open panel, then the preview |
 
 Slow orbit rotates around the graph. Glide moves in and out on a curved path.
 Still leaves the camera under manual control. The preview accepts `--still`
 for a stationary 3D start. The faint background stars are decorative. The
 larger stars represent notes and the lines are their connections.
+
+## Observatory and session memory
+
+Open a second view of the same vault on Linux while the first is running.
+If a matching layout is available, the new view starts from those note
+positions. Each view fits the graph to its own screen. Dragging, panning,
+zooming and rotating then affect only the view you're using. Both views
+continue to follow the files in the vault.
+
+Add a link between two notes and save the file. Each new directed connection
+pulses once, including connections within a group. In 2D a point travels
+from source to destination. In 3D the two stars brighten. Opening a vault,
+editing prose or repeating an existing link causes no pulse. A link to a
+missing note can pulse when its target first resolves.
+
+Press **O** in the preview to see the note and link counts, how the layout
+started, and up to four pairs of titles from the latest graph change.
+**Replay pulse** highlights all the links added in that change. **L** and
+`--no-labels` also hide titles in the panel. Switch off **Pulse new links**
+in the Observatory or in Plasma settings to disable the effect separately
+in each view. The preview switch lasts until you close it.
+
+Undoing a vault edit can bring back the earlier layout. Each worker remembers
+up to four recent graphs' positions in RAM, with a 2 MiB budget for coordinates.
+It always keeps the newest layout, even if that alone exceeds the budget.
+Closing the last view clears the session. Cerebrum writes no layout files
+or activity history.
 
 ## Visual presets
 
@@ -83,7 +111,7 @@ The preview starts with the defaults each time. Personal presets persist
 in `$XDG_CONFIG_HOME/cerebrum/presets.json` (normally
 `~/.config/cerebrum/presets.json`). The library is shared with Plasma.
 It stores force settings along with appearance and motion. It excludes
-the vault folder, interaction settings, camera position and note data. A preset
+the vault folder, interaction settings, link pulses, camera position and note data. A preset
 name can be reused in the other view.
 
 ## Install locally on Plasma 6
@@ -171,6 +199,8 @@ continues to track the graph. A rename counts as removal and addition.
 Unchanged topology skips the transition. The preview and wallpaper return
 to idle after the change if automatic motion is off. A low frame cap
 also limits the number of intermediate frames.
+The 1.65-second pulse runs locally at the selected frame cap. Replaying it
+needs no rescan or extra position requests.
 
 ## Architecture
 
@@ -180,6 +210,14 @@ preview starts its own [Rust worker](crates/cerebrum-worker/src/serve.rs).
 It watches the vault and rescans on changes, retaining the previous graph
 on a failed refresh. It sends topology only when needed and sleeps between
 requests and filesystem events.
+
+On Linux a [one-time layout handoff](crates/cerebrum-worker/src/session.rs)
+uses abstract Unix sockets. Both workers check the peer's user ID. The vault's
+canonical path selects a hashed socket name, and a digest of note paths and
+directed links identifies the graph. The response carries coordinates and
+the force values used to compute them. Titles, note content, cameras and undo
+history stay out of this exchange. Without a matching live worker the view
+computes its own layout. Other platforms use only the local memory cache.
 
 The [Qt Quick bridge](kde/bridge.cpp) draws geometry and star sprites.
 The [2D renderer](kde/flat.h) batches links and dots together. Its shaders
@@ -203,7 +241,8 @@ cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 cargo +stable test --workspace --locked
 ```
 
-Run `./kde/test.sh` for the Qt interaction, preset sharing, settings and
-worker refresh checks. These additionally use Xvfb, xauth, Qt Test and
-Python 3. Preset tests use a temporary configuration directory.
+Run `./kde/test.sh` for Qt interaction, presets, settings, worker refresh,
+pulse rendering, undo and Linux layout handoff checks. These additionally
+use Xvfb, xauth, Qt Test and Python 3. Tests that edit notes or presets
+use temporary directories.
 The refresh test intentionally inserts an invalid note to check recovery.
