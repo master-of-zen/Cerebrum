@@ -39,6 +39,11 @@ def settled(options=""):
     return meta, points
 
 
+def colors(setting, legend=False):
+    command = json.dumps({"setting": setting, "legend": legend})
+    worker.stdin.write(f"colors {command}\n".encode())
+
+
 with tempfile.TemporaryDirectory() as folder:
     root = Path(folder)
     with subprocess.Popen(["target/release/cerebrum-worker", "serve", folder],
@@ -91,15 +96,56 @@ with tempfile.TemporaryDirectory() as folder:
                 assert meta is None
             assert frame(options=adjusted) == (None, resting, 0)
             assert not select.select([worker.stdout], [], [], 0.15)[0]
-            (root/"E.md").write_text("[[B]]")
+            # A style or attribute edit must not restart physics or flash links.
+            rules = {"mode": "groups", "groups": [
+                {"query": "tag:#work", "color": "#ab00fe"},
+                {"query": "[status:done]", "color": "#000001"}]}
+            colors(rules)
+            def paint(expected):
+                meta, locations, phase = frame(options=adjusted)
+                assert set(meta) == {"paint"} and not phase and locations == resting
+                assert meta["paint"]["colors"] == expected
+                assert frame(options=adjusted) == (None, resting, 0)
+                return meta["paint"]["stats"]
+
+            assert paint([None] * 3)["counts"] == [0, 0]
+            (root/"B.md").write_text("---\nstatus: done\n---\n")
+            assert read(4) == bytes(4)
+            assert paint([1, None, None])["counts"] == [0, 1]
+            (root/"B.md").write_text("---\nstatus: done\n---\n#Work/Planning")
+            assert read(4) == bytes(4)
+            assert paint([0xab00fe, None, None])["counts"] == [1, 0]
+            (root/"B.md").write_text("#Work/Planning and more prose")
+            assert not select.select([worker.stdout], [], [], .6)[0]
+            colors({"mode": "automatic", "by": "tag"})
+            meta, locations, phase = frame(options=adjusted)
+            assert locations == resting and not phase
+            rgb = meta["paint"]["colors"][0]
+            assert rgb is not None and meta["paint"]["stats"]["legend"] == []
+            colors({"mode": "automatic", "by": "tag"}, True)
+            assert paint([rgb, None, None])["legend"][0]["name"] == "#work/planning"
+            colors({})
+            assert paint([])["matched"] == 0
+            (root/"B.md").write_text("#work")
+            assert not select.select([worker.stdout], [], [], .6)[0]
+            colors(rules)
+            assert paint([0xab00fe, None, None])["counts"] == [1, 0]
+            (root/"E.md").write_text("[[B]] #work")
             assert read(4) == bytes(4), "idle worker must wake the host"
             meta, _, phase = frame(options=adjusted)
             assert 1 <= phase <= 1001 and meta["transition"]["addedLinks"] == [2]
+            assert meta["paint"]["colors"] == [0xab00fe, None, None, 0xab00fe]
             meta, points = settled(adjusted)
+            assert meta["paint"]["stats"]["counts"] == [2, 0]
             assert len(points) == 4 and frame(options=adjusted) == (None, points, 0)
+            (root/"E.md").unlink()
+            assert read(4) == bytes(4)
+            meta, _, phase = frame(options=adjusted)
+            assert phase and meta["transition"]["removedColors"] == [0xab00fe]
+            assert meta["paint"]["colors"] == [0xab00fe, None, None]
             worker.stdin.close()
             assert worker.wait(timeout=3) == 0
         finally:
             if worker.poll() is None:
                 worker.kill()
-print("Worker transitions, edit bursts, read-error recovery, idle wake and EOF passed")
+print("Worker transitions, color-only updates, edit bursts, read-error recovery, idle wake and EOF passed")

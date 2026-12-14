@@ -173,6 +173,48 @@ mod tests {
     }
 
     #[test]
+    fn old_styles_start_plain_and_color_rules_survive_a_round_trip() {
+        let mut raw = json!(example());
+        raw.as_object_mut().unwrap().remove("coloring");
+        let old: Preset = serde_json::from_value(raw.clone()).unwrap();
+        assert_eq!(old.coloring, Default::default());
+        raw["coloring"] = json!({
+            "mode": "groups", "by": "property", "property": "status", "palette": "ink",
+            "groups": [
+                {"query": "path:Sky/", "color": "#ABCDEF", "enabled": true},
+                {"query": "tag:#space [priority:>=3]", "color": "#000000", "enabled": false}
+            ]
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let preset = serde_json::from_value(raw.clone()).unwrap();
+        execute(
+            dir.path(),
+            Command::Save {
+                preset,
+                replace: false,
+            },
+        )
+        .unwrap();
+        let listed = execute(dir.path(), Command::List).unwrap();
+        assert_eq!(listed["personal"][0], raw);
+        raw["coloring"]["groups"][0]["query"] = json!("tag:");
+        let preset = serde_json::from_value(raw.clone()).unwrap();
+        assert!(
+            execute(
+                dir.path(),
+                Command::Save {
+                    preset,
+                    replace: true
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(execute(dir.path(), Command::List).unwrap(), listed);
+        raw["coloring"]["vault"] = json!("/unrelated");
+        assert!(serde_json::from_value::<Preset>(raw).is_err());
+    }
+
+    #[test]
     fn names_are_independent_by_mode_and_builtins_are_protected() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = example();

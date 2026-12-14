@@ -11,6 +11,9 @@ Rectangle {
     property bool spatial: false
     property bool minimal: false
     property var forces: ({})
+    property var coloring: ({})
+    property bool showColorLegend: false
+    readonly property alias colorStats: graph.colorStats
     property int motion: 0
     property real yaw: 0
     property real pitch: 0
@@ -127,6 +130,7 @@ Rectangle {
         id: graph
         objectName: "graph"
         pulseEnabled: scene.pulseLinks && !scene.paused && scene.visible
+        colorRequest: ({setting: scene.coloring, legend: scene.showColorLegend && scene.labelLimit > 0})
         backgroundColor: scene.color
         minimal: scene.minimal
         hoverLabelOnly: scene.minimal && scene.labelFade === 0

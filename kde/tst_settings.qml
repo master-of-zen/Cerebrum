@@ -20,9 +20,26 @@ Item {
             compare(restored.labelSize,13)
             compare(restored.background,old.background)
             compare(restored.forces,Styles.defaults(false).forces)
+            compare(restored.coloring,Styles.defaultColoring())
             old.forces = {center: 150, repel: 420, link: "300", distance: 0}
             const partial = Styles.desktop({FlatStyle:JSON.stringify(old)},false)
             compare(partial.forces,{center:150,repel:100,link:100,distance:100})
+        }
+        function test_recoverColorSettings() {
+            const restored = Styles.coloring({
+                mode:"unknown", by:"unknown", property:4, palette:"unknown",
+                groups:[null, {query:"bad", color:"unknown"}, {query:"file:Sky", color:"#4030af", vault:"/path"}]
+            })
+            compare(restored.mode, "off")
+            compare(restored.by, "folder")
+            compare(restored.palette, "soft")
+            compare(restored.groups,[{query:"file:Sky",color:"#4030af",enabled:true}])
+            const maxed = Styles.coloring({
+                mode:"groups", property:"x".repeat(100),groups:Array(40).fill({query:"y".repeat(300), color:"#ffffff"})
+            })
+            compare(maxed.groups.length, 32)
+            compare(maxed.groups[0].query.length, 256)
+            compare(maxed.property.length, 64)
         }
         function test_invalidDesktopValues() {
             const settings = {SpaceStyle: JSON.stringify({

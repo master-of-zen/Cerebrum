@@ -17,15 +17,19 @@ Rectangle {
     signal tuningForces()
     signal fitRequested()
     property string confirm: ""
-    property bool showForces: false
-    readonly property bool editingForces: showForces && !library.spatial
+    property string section: "appearance"
+    readonly property bool editingForces: section === "forces" && !library.spatial
+    readonly property bool editingColors: section === "colors"
+    readonly property bool editingAppearance: !editingForces && !editingColors
+    property var colorStats: ({})
+    property string colorProblem: ""
+    property int noteCount: -1
+    onSectionChanged: scroll.contentItem.contentY = 0
     onConfirmChanged: if (confirm && closable) Qt.callLater(() => scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight))
     readonly property string lookName: look.name
     readonly property var personal: library.saved.find(p => p.name.toLowerCase() === nameField.text.trim().toLowerCase())
     readonly property var original: library.choices.find(p => p.name === look.name)
-    readonly property bool modified: !original || Object.keys(look).some(k =>
-        k === "forces" ? Object.keys(look.forces).some(f => look.forces[f] !== original.forces[f])
-                       : look[k] !== original[k])
+    readonly property bool modified: !Styles.equal(look, original)
     implicitWidth: 352
     implicitHeight: body.implicitHeight + 32
     radius: 16
@@ -306,22 +310,47 @@ Rectangle {
                 }
             }
             RowLayout {
-                visible: !editor.library.spatial
                 Layout.fillWidth: true
                 Action {
                     objectName: "toggleAppearance"
                     Layout.fillWidth: true
-                    primary: !editor.editingForces
+                    primary: editor.editingAppearance
                     text: qsTr("Appearance")
-                    onClicked: editor.showForces = false
+                    onClicked: editor.section = "appearance"
+                }
+                Action {
+                    objectName: "toggleColors"
+                    Layout.fillWidth: true
+                    primary: editor.editingColors
+                    text: qsTr("Node colors")
+                    onClicked: editor.section = "colors"
                 }
                 Action {
                     objectName: "toggleForces"
+                    visible: !editor.library.spatial
                     Layout.fillWidth: true
                     primary: editor.editingForces
                     text: qsTr("Forces")
-                    onClicked: editor.showForces = true
+                    onClicked: editor.section = "forces"
                 }
+            }
+            ColorEditor {
+                id: colors
+                Layout.fillWidth: true
+                visible: editor.editingColors
+                library: editor.library
+                stats: editor.colorStats
+                noteCount: editor.noteCount
+                hideNames: editor.privatePreview || editor.look.labels === 0
+                onAdded: if (editor.closable) Qt.callLater(() =>
+                    scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight))
+            }
+            Caption {
+                visible: editor.editingColors && !!editor.colorProblem
+                Layout.fillWidth: true
+                text: editor.colorProblem
+                color: "#ffb29b"
+                wrapMode: Text.Wrap
             }
             ColumnLayout {
                 visible: editor.editingForces
@@ -357,7 +386,7 @@ Rectangle {
                 }
             }
             GridLayout {
-                visible: !editor.editingForces
+                visible: editor.editingAppearance
                 columns: 2
                 columnSpacing: 10
                 rowSpacing: 6
@@ -399,11 +428,12 @@ Rectangle {
                     }
                 }
             }
-            Range { visible: !editor.editingForces; setting:"size"; title:qsTr("Node size"); minimum:50; maximum:250; step:5 }
-            Range { visible: !editor.editingForces; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
-            Range { visible: !editor.editingForces; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
-            Range { visible: !editor.editingForces; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }
+            Range { visible: editor.editingAppearance; setting:"size"; title:qsTr("Node size"); minimum:50; maximum:250; step:5 }
+            Range { visible: editor.editingAppearance; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
+            Range { visible: editor.editingAppearance; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
+            Range { visible: editor.editingAppearance; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }
             RowLayout {
+                visible: !editor.editingColors
                 spacing: 5
                 Layout.fillWidth: true
                 Repeater {
@@ -419,8 +449,8 @@ Rectangle {
                     }
                 }
             }
-            Range { setting:"speed"; title:qsTr("Speed"); minimum:10; maximum:300; step:5; enabled: !editor.library.spatial || editor.look.motion !== 2; opacity: enabled ? 1 : .5 }
-            Range { setting:"fps"; title:qsTr("Frame cap"); minimum:1; maximum:60; unit:" fps" }
+            Range { visible: !editor.editingColors; setting:"speed"; title:qsTr("Speed"); minimum:10; maximum:300; step:5; enabled: !editor.library.spatial || editor.look.motion !== 2; opacity: enabled ? 1 : .5 }
+            Range { visible: !editor.editingColors; setting:"fps"; title:qsTr("Frame cap"); minimum:1; maximum:60; unit:" fps" }
             Rectangle { Layout.fillWidth: true; height: 1; color: "#324156" }
             RowLayout {
                 Layout.fillWidth: true
@@ -472,7 +502,7 @@ Rectangle {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
-                text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
             }
         }
     }

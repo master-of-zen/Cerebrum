@@ -43,7 +43,11 @@ QtObject {
     function save(name,replace) {
         if (busy) return
         savingSource = current
-        request({action:"save",preset:Object.assign({},current,{name:name.trim()}),replace:replace})
+        const preset = Object.assign({},current,{name:name.trim()})
+        // A blank row is a placeholder until a query is entered.
+        const groups = current.coloring.groups.filter(row => row.query.trim())
+        preset.coloring = Object.assign({},current.coloring,{groups:groups})
+        request({action:"save",preset:preset,replace:replace})
     }
     function remove(name) { request({action:"delete",name:name,spatial:spatial}) }
     property Native.PresetIO backend: Native.PresetIO {

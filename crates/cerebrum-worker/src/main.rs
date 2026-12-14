@@ -4,17 +4,20 @@ mod serve;
 mod session;
 use std::{env, io, path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "Usage: cerebrum-worker (scan|serve) <vault-directory>
+const USAGE: &str = "Usage: cerebrum-worker (scan|serve|colors) <vault-directory>
        cerebrum-worker presets < request.json";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
     match (args.next(), args.next(), args.next()) {
         (Some(command), Some(path), None)
-            if (command == "scan" || command == "serve") && !path.is_empty() =>
+            if (command == "scan" || command == "serve" || command == "colors")
+                && !path.is_empty() =>
         {
             let result = if command == "serve" {
                 serve::run(path.into())
+            } else if command == "colors" {
+                serve::inspect(path.into())
             } else {
                 scan(path.into())
             };

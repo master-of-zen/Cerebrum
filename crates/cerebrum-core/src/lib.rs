@@ -1,7 +1,10 @@
 //! Portable graph logic for Cerebrum, a live wallpaper for local Obsidian vaults.
 
 mod links;
+mod metadata;
 
+pub use metadata::NoteMetadata;
+use pulldown_cmark::{Options, Parser};
 use std::{fs, io, path::Path};
 use walkdir::WalkDir;
 
@@ -22,7 +25,16 @@ pub struct Graph {
 /// Returns an error on an invalid root, traversal failure, or unreadable note.
 /// The caller can retain the previous snapshot if a refresh fails.
 pub fn load_vault(root: impl AsRef<Path>) -> io::Result<Graph> {
-    let root = root.as_ref();
+    read_vault(root.as_ref(), false).map(|(graph, _)| graph)
+}
+
+/// Collect color inputs in the same pass as links. This separate, note-ordered
+/// index stays in the worker, outside layout snapshots and the rendering API.
+pub fn load_indexed_vault(root: impl AsRef<Path>) -> io::Result<(Graph, Vec<NoteMetadata>)> {
+    read_vault(root.as_ref(), true)
+}
+
+fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata>)> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -58,6 +70,8 @@ pub fn load_vault(root: impl AsRef<Path>) -> io::Result<Graph> {
     }
     graph.notes.sort_unstable();
     let index = links::Index::new(&graph.notes);
+    let options = Options::ENABLE_WIKILINKS | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    let mut metadata = Vec::new();
     let mut buffer = String::new();
     for (source, name) in graph.notes.iter().enumerate() {
         use io::Read;
@@ -67,7 +81,15 @@ pub fn load_vault(root: impl AsRef<Path>) -> io::Result<Graph> {
             .map_err(|err| {
                 io::Error::new(err.kind(), format!("reading note {}: {err}", source + 1))
             })?;
-        for result in index.targets(name, &buffer) {
+        let text = buffer.strip_prefix('\u{feff}').unwrap_or(&buffer);
+        let mut note = metadata::Reader::default();
+        for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+            if indexed {
+                note.observe(&event, text, range);
+            }
+            let Some(result) = index.target(name, &event) else {
+                continue;
+            };
             match result {
                 links::Target::Found(destination) if destination != source => {
                     graph.links.push((source, destination))
@@ -77,11 +99,15 @@ pub fn load_vault(root: impl AsRef<Path>) -> io::Result<Graph> {
                 links::Target::Ambiguous => graph.ambiguous += 1,
             }
         }
+        if indexed {
+            metadata.push(note.finish());
+        }
     }
     graph.links.sort_unstable();
     graph.links.dedup();
-    Ok(graph)
+    Ok((graph, metadata))
 }
+pub mod coloring;
 pub mod forces;
 pub mod preset;
 pub mod scene;

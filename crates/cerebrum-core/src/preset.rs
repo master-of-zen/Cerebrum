@@ -1,5 +1,5 @@
 //! Portable appearance settings. A style cannot grant access to a vault or input.
-use crate::forces::Forces;
+use crate::{coloring::Coloring, forces::Forces};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -11,6 +11,8 @@ pub struct Preset {
     pub minimal: bool,
     #[serde(default)]
     pub forces: Forces,
+    #[serde(default)]
+    pub coloring: Coloring,
     pub background: String,
     pub accent: String,
     pub node: String,
@@ -31,6 +33,7 @@ fn default_label_size() -> u8 {
 
 impl Preset {
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.coloring.validate()?;
         if self.name.trim() != self.name
             || self.name.is_empty()
             || self.name.chars().count() > 48

@@ -4,7 +4,7 @@ import "io.github.master_of_zen.cerebrum/contents/ui"
 
 Window {
     id: preview
-    title: "Cerebrum  ·  " + scene.count + " notes  ·  O for observatory  ·  P for presets  ·  H for controls"
+    title: "Cerebrum  ·  " + scene.count + " notes  ·  G for colors  ·  O for observatory  ·  P for presets  ·  H for controls"
     visible: true
     width: 1200
     height: 740
@@ -51,6 +51,7 @@ Window {
         interactive: true
         allowDrag: true
         style: library.current
+        showColorLegend: editor.visible && editor.editingColors
         hideLabels: Qt.application.arguments.includes("--no-labels")
         vault: preview.vault
         focus: true
@@ -60,6 +61,10 @@ Window {
             switch (event.key) {
             case Qt.Key_L: preview.toggleLabels(); break
             case Qt.Key_P: preview.togglePanel("presets"); break
+            case Qt.Key_G:
+                if (!editor.visible || editor.editingColors) preview.togglePanel("presets")
+                editor.section = "colors"
+                break
             case Qt.Key_O: preview.togglePanel("observatory"); break
             case Qt.Key_H:
                 if (toolbar.visible && toolbar.opacity > 0.5) {
@@ -82,6 +87,8 @@ Window {
     StyleEditor {
         id: editor
         library: library
+        colorStats: scene.colorStats
+        noteCount: scene.count
         privatePreview: scene.hideLabels
         visible: preview.panel === "presets"
         anchors.right: parent.right

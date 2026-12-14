@@ -1,5 +1,35 @@
 .pragma library
 
+function defaultColoring() {
+    return {mode: "off", by: "folder", property: "", palette: "soft", groups: []}
+}
+
+// Plasma may contain styles from an older version, or hand-edited JSON.
+function coloring(input) {
+    const next = defaultColoring()
+    if (!input || typeof input !== "object") return next
+    if (["off","automatic","groups"].includes(input.mode)) next.mode = input.mode
+    if (["folder","community","property","tag","links"].includes(input.by)) next.by = input.by
+    if (["soft","vivid","ink"].includes(input.palette)) next.palette = input.palette
+    if (typeof input.property === "string") next.property = input.property.slice(0,64)
+    if (Array.isArray(input.groups)) {
+        for (const row of input.groups.slice(0,32)) {
+            if (!row || typeof row.query !== "string" || typeof row.color !== "string"
+                    || !/^#[0-9a-fA-F]{6}$/.test(row.color)) continue
+            next.groups.push({query:row.query.slice(0,256),color:row.color,enabled:row.enabled !== false})
+        }
+    }
+    return next
+}
+
+// JSON object key ordering differs between QML values and QVariantMaps.
+function equal(a,b) {
+    if (a === b) return true
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false
+    const keys = Object.keys(a)
+    return keys.length === Object.keys(b).length && keys.every(k => equal(a[k],b[k]))
+}
+
 function defaults(space) {
     return {
         name: space ? "Deep space" : "Obsidian", spatial: space, minimal: !space,
@@ -7,6 +37,7 @@ function defaults(space) {
         node: space ? "#bed3fa" : "#bec5cd", link: space ? "#89caff" : "#414141",
         size: 100, opacity: space ? 23 : 100, labels: space ? 7 : 100, labelSize: space ? 13 : 16,
         motion: space ? 0 : 2, fps: 20, speed: 100,
+        coloring: defaultColoring(),
         forces: {center: 100, repel: 100, link: 100, distance: 100}
     }
 }
@@ -15,6 +46,7 @@ function defaults(space) {
 // Check them here so malformed or old settings cannot break frame requests.
 function sanitized(values, space) {
     const style = defaults(space)
+    style.coloring = coloring(values.coloring)
     style.minimal = !space && values.minimal === true
     if (!style.minimal) style.labelSize = 13
     if (values.forces) {

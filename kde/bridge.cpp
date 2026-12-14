@@ -12,7 +12,6 @@
 #include <QRandomGenerator>
 #include <QSGGeometryNode>
 #include <QSGSimpleTextureNode>
-#include <QSGTextureMaterial>
 #include <QSGVertexColorMaterial>
 #include <QtEndian>
 #include <cmath>
@@ -27,6 +26,11 @@ QString nativeDir() {
   dladdr(reinterpret_cast<void *>(&nativeDir), &info);
   return QFileInfo(QString::fromLocal8Bit(info.dli_fname)).absolutePath();
 }
+QString vaultPath(QString path) {
+  if (path.startsWith("~/"))
+    path.replace(0, 1, QDir::homePath());
+  return path.isEmpty() ? QDir(nativeDir()).filePath("sample") : path;
+}
 struct Node {
   QString label;
   float radius;
@@ -37,6 +41,7 @@ struct Node {
   bool recent = false;
   float depth = 1;
   float startRadius = 0, endRadius = 0, opacity = 1;
+  QColor group;
 };
 struct Edge {
   int a, b;
@@ -72,6 +77,9 @@ class GraphItem : public QQuickItem {
   Q_PROPERTY(QSizeF skySize MEMBER skySize NOTIFY appearance)
   Q_PROPERTY(QColor nodeColor MEMBER nodeColor NOTIFY appearance)
   Q_PROPERTY(QColor linkColor MEMBER linkColor NOTIFY appearance)
+  Q_PROPERTY(
+      QVariantMap colorRequest MEMBER colorRequest NOTIFY colorRequestChanged)
+  Q_PROPERTY(QVariantMap colorStats READ colorStats NOTIFY colorStatsChanged)
   Q_PROPERTY(double nodeScale MEMBER nodeScale NOTIFY appearance)
   Q_PROPERTY(double linkOpacity MEMBER linkOpacity NOTIFY appearance)
   Q_PROPERTY(int labelLimit MEMBER labelLimit NOTIFY labelLimitChanged)
@@ -81,6 +89,9 @@ class GraphItem : public QQuickItem {
   QProcess *worker = nullptr;
   QByteArray incoming, pending;
   bool busy = false;
+  bool sendColors = true;
+  bool grouped = false;
+  QVariantMap colorRequest, stats;
   bool spatial = false;
   int liveCount = 0;
   int liveLinkCount = 0;
@@ -177,8 +188,12 @@ class GraphItem : public QQuickItem {
     if (length > bytes.size() - 12)
       return false;
     bool newRevision = false;
-    if (length) {
-      const auto meta = QJsonDocument::fromJson(bytes.mid(12, length)).object();
+    const auto meta =
+        length ? QJsonDocument::fromJson(bytes.mid(12, length)).object()
+               : QJsonObject{};
+    const bool topology =
+        length && !(meta.size() == 1 && meta["paint"].isObject());
+    if (topology) {
       if (!meta["nodes"].isArray() || !meta["links"].isArray())
         return false;
       QVector<Node> next;
@@ -254,9 +269,32 @@ class GraphItem : public QQuickItem {
       std::stable_sort(order.begin(), order.end(), [&](int i, int j) {
         return nodes[i].degree > nodes[j].degree;
       });
-    } else if (bytes.size() != 12 + stride * nodes.size() || focus < -1 ||
-               focus >= nodes.size()) {
+    } else if (bytes.size() != 12 + length + stride * nodes.size() ||
+               focus < -1 || focus >= nodes.size()) {
       return false;
+    }
+    if (meta.contains("paint")) {
+      const auto paint = meta["paint"].toObject();
+      const auto colors = paint["colors"].toArray();
+      if (!paint["colors"].isArray() ||
+          (!colors.isEmpty() && colors.size() != liveCount))
+        return false;
+      grouped = !colors.isEmpty();
+      const auto fading =
+          meta["transition"].toObject()["removedColors"].toArray();
+      if (!fading.isEmpty() && fading.size() != nodes.size() - liveCount)
+        return false;
+      for (int i = 0; i < nodes.size(); ++i) {
+        if (grouped && i >= liveCount && fading.isEmpty())
+          continue;
+        const int rgb = !grouped        ? -1
+                        : i < liveCount ? colors[i].toInt(-1)
+                                        : fading[i - liveCount].toInt(-1);
+        nodes[i].group =
+            rgb >= 0 && rgb <= 0xffffff ? QColor::fromRgb(rgb) : QColor();
+      }
+      stats = paint["stats"].toObject().toVariantMap();
+      emit colorStatsChanged();
     }
     focusIndex = focus;
     p += 12 + length;
@@ -278,7 +316,7 @@ class GraphItem : public QQuickItem {
           nodes[edge.a].neighbor = true;
       }
     message = nodes.isEmpty() ? tr("No Markdown notes found") : QString();
-    if (length)
+    if (topology)
       emit sessionChanged();
     if (newRevision) {
       stopPulse();
@@ -290,6 +328,12 @@ class GraphItem : public QQuickItem {
     if (!worker || busy || pending.isEmpty())
       return;
     busy = true;
+    if (sendColors) {
+      const auto json = QJsonDocument::fromVariant(colorRequest)
+                            .toJson(QJsonDocument::Compact);
+      worker->write("colors " + json + '\n');
+      sendColors = false;
+    }
     worker->write(pending);
     pending.clear();
   }
@@ -297,6 +341,10 @@ class GraphItem : public QQuickItem {
 public:
   GraphItem() {
     setFlag(ItemHasContents);
+    connect(this, &GraphItem::colorRequestChanged, this, [this] {
+      sendColors = true;
+      emit refresh();
+    });
     connect(this, &GraphItem::labelLimitChanged, this, &GraphItem::appearance);
     connect(this, &GraphItem::labelLimitChanged, this,
             &GraphItem::sessionChanged);
@@ -311,6 +359,10 @@ public:
   ~GraphItem() override { stop(); }
   Q_INVOKABLE void start(QString path) {
     stop();
+    grouped = false;
+    sendColors = true;
+    stats.clear();
+    emit colorStatsChanged();
     liveCount = 0;
     liveLinkCount = 0;
     shared = recalled = false;
@@ -330,17 +382,13 @@ public:
     update();
     cachedLabels = makeLabels();
     emit changed();
-    auto dir = QDir(nativeDir());
-    if (path.startsWith("~/"))
-      path.replace(0, 1, QDir::homePath());
-    if (path.isEmpty())
-      path = dir.filePath("sample");
     worker = new QProcess(this);
     connect(worker, &QProcess::readyReadStandardOutput, this,
             &GraphItem::receive);
     connect(worker, &QProcess::errorOccurred, this, &GraphItem::fail);
     connect(worker, &QProcess::finished, this, &GraphItem::fail);
-    worker->start(dir.filePath("cerebrum-worker"), {"serve", path});
+    worker->start(QDir(nativeDir()).filePath("cerebrum-worker"),
+                  {"serve", vaultPath(path)});
   }
   Q_INVOKABLE void frame(double t, double x, double y, bool down, bool use3d,
                          double yaw, double pitch, double zoom, double speed,
@@ -372,6 +420,7 @@ public:
     dispatch();
   }
   int count() const { return liveCount; }
+  QVariantMap colorStats() const { return stats; }
   int linkCount() const { return liveLinkCount; }
   int addedCount() const { return added.size(); }
   bool sharedLayout() const { return shared; }
@@ -490,6 +539,8 @@ signals:
   void sessionChanged();
   void pulseChanged();
   void labelLimitChanged();
+  void colorRequestChanged();
+  void colorStatsChanged();
   void appearance();
 
 protected:
@@ -540,12 +591,64 @@ signals:
   void finished(QVariantMap result, QString error);
 };
 
+// Only alive while editing colors in Plasma settings. This worker streams
+// aggregates for the selected vault without joining the live layout session.
+class ColorInspector : public QObject {
+  Q_OBJECT
+  QProcess process;
+  QString source;
+
+public:
+  ColorInspector() {
+    connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
+      while (process.canReadLine()) {
+        auto result = QJsonDocument::fromJson(process.readLine()).object();
+        if (!source.isEmpty())
+          emit updated(result["count"].toInt(-1),
+                       result["stats"].toObject().toVariantMap());
+      }
+    });
+    connect(&process, &QProcess::errorOccurred, this,
+            [this](QProcess::ProcessError error) {
+              if (error == QProcess::FailedToStart)
+                emit updated(-1, {});
+            });
+    connect(&process, &QProcess::finished, this, [this] {
+      if (!source.isEmpty())
+        emit updated(-1, {});
+    });
+  }
+  ~ColorInspector() override { stop(); }
+  Q_INVOKABLE void stop() {
+    source.clear();
+    if (process.state() != QProcess::NotRunning) {
+      process.kill();
+      process.waitForFinished(100);
+    }
+  }
+  Q_INVOKABLE void inspect(const QString &path, const QVariantMap &request) {
+    auto vault = vaultPath(path);
+    if (source != vault || process.state() == QProcess::NotRunning) {
+      stop();
+      source = vault;
+      process.start(QDir(nativeDir()).filePath("cerebrum-worker"),
+                    {"colors", source});
+    }
+    process.write(
+        QJsonDocument::fromVariant(request).toJson(QJsonDocument::Compact) +
+        '\n');
+  }
+signals:
+  void updated(int count, QVariantMap stats);
+};
+
 class CerebrumPlugin : public QQmlExtensionPlugin {
   Q_OBJECT
   Q_PLUGIN_METADATA(IID QQmlExtensionInterface_iid)
 public:
   void registerTypes(const char *uri) override {
     qmlRegisterType<PresetIO>(uri, 1, 0, "PresetIO");
+    qmlRegisterType<ColorInspector>(uri, 1, 0, "ColorInspector");
     qmlRegisterType<GraphItem>(uri, 1, 0, "GraphItem");
   }
 };
@@ -625,7 +728,7 @@ QSGNode *GraphItem::updatePaintNode(QSGNode *root, UpdatePaintNodeData *) {
     vertex(e, nodes[l.a].pos, color, alpha);
     vertex(e, nodes[l.b].pos, color, alpha);
   }
-  drawSprites(window(), root->lastChild(), nodes, accent, nodeColor, nodeScale,
-              focusIndex, strength);
+  drawSprites(root->lastChild(), nodes, accent, nodeColor, nodeScale,
+              focusIndex, strength, grouped);
   return root;
 }

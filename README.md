@@ -36,6 +36,7 @@ edge to reveal the controls in the minimal view, or use the keyboard.
 | 2 / 3 | Switch between 2D and 3D, retaining each camera's zoom |
 | O | Open or close the Observatory and replay the latest new links |
 | P | Open or close the preset editor |
+| G | Open or close **Node colors** |
 | M | Cycle Slow orbit, Glide, and Still in 3D |
 | Space | Pause or resume motion and force simulation |
 | Hover / drag a note | Highlight neighbors or pull the note and its connections |
@@ -103,16 +104,75 @@ Switching views keeps your edits for each one while the preview is open.
    automatically fits the layout. **Reset forces** keeps the rest of the
    style. Choose **Settle** for an idle graph or **Slow drift**
    for continuous motion after the layout settles.
-4. Enter a new name and click **Save**. **Revert** discards edits to the
+4. Choose **Node colors** to assign colors by folder, tag, property, link
+   count or community. Leave it **Off** for the original appearance.
+5. Enter a new name and click **Save**. **Revert** discards edits to the
    selected look. To replace or remove a personal preset, choose **Update**
    or **Delete** and confirm. Built-in looks are protected.
 
 The preview starts with the defaults each time. Personal presets persist
 in `$XDG_CONFIG_HOME/cerebrum/presets.json` (normally
 `~/.config/cerebrum/presets.json`). The library is shared with Plasma.
-It stores force settings along with appearance and motion. It excludes
-the vault folder, interaction settings, link pulses, camera position and note data. A preset
-name can be reused in the other view.
+It stores force settings, appearance, motion and color rules. Rules include
+any paths, property names or other text you type. The selected vault,
+interaction settings, link pulses, camera position and generated legend stay
+out of this file. A preset name can be reused in the other view.
+
+## Node colors
+
+Press **G** in the preview or open **Node colors** in Cerebrum's Plasma
+wallpaper settings. The same editor works in both 2D and 3D. To carry
+your colors across, switch views and choose **Use 2D node colors** or
+**Use 3D node colors**. Subsequent changes stay local to that view.
+
+- **Off** keeps the original look and remembers your choices. This is
+  the default for new installations and presets from 0.1.
+- **Automatic** starts with **Top-level folder** and the **Soft** palette.
+  Each folder name determines its color, so adding a folder leaves all
+  other colors unchanged. Root notes keep the base node color. **Vivid**
+  increases saturation and **Ink** gives stronger contrast on light backgrounds.
+- **Groups** lets you pick a color for each query. Click **+ New group**,
+  type the query, then click the swatch or enter a six-digit hex value.
+  Use the arrows to change priority and the checkmark to toggle a group.
+  The first enabled match wins. Counts reflect this order. Unmatched notes
+  keep the base color.
+
+Automatic can also use the first tag, a named YAML property (first nonempty
+value for lists), a community of densely linked notes, or the number of
+incoming and outgoing links. Link counts run from cool colors for isolated
+notes to warm colors for hubs. Tag and property matching ignores case.
+Tags in YAML come before inline tags. Notes without a matching value and
+isolated notes in community mode keep the base color. Community membership
+can change when you edit links.
+
+The legend shows up to 120 categories by size, six at a time. Hiding labels
+also hides category names. User-entered queries remain visible in the
+editor. A change to a tag or property can recolor a settled graph without
+moving it or replaying a link pulse.
+
+### Group examples
+
+The [sample vault](examples/vault) works with all of these queries.
+
+| Query | Sample matches |
+| --- | --- |
+| `path:Sky/` | Orion and Sirius, including any notes in deeper subfolders |
+| `file:"Star Chart"` | Star Chart |
+| `tag:#space` | Orion and Sirius through nested YAML and inline tags |
+| `[status:active]` or `[priority:>=3]` | Orion |
+| `[status] -tag:#space/stars` | Orion |
+| `links:0` | Moon |
+| `(tag:#journal OR [status:draft])` | Observatory and Sirius |
+
+Groups support a [subset of Obsidian search](https://obsidian.md/help/plugins/search).
+Use spaces for AND, uppercase `OR` for alternatives, a leading minus to exclude
+a term, and double quotes around paths containing spaces. Paths and filenames
+match case-insensitive substrings. `#work` is short for `tag:#work` and also
+matches `#work/active`. Property tests support presence, exact scalar or list
+membership, `[status:null]`, `[status:active OR draft]`, and numeric comparisons.
+`links:` is a Cerebrum extension. Body text search, regular expressions and
+arbitrary Obsidian operators are outside this subset. Each view supports up
+to 32 groups of 256 characters each.
 
 ## Install locally on Plasma 6
 
@@ -123,6 +183,10 @@ Rust executable are built for the local system.
 ./kde/build.sh
 kpackagetool6 -t Plasma/Wallpaper -i "$PWD/target/kde/io.github.master_of_zen.cerebrum"
 ```
+
+For an existing 0.1 installation, build first and use `-u` in place of
+`-i`. Plasma loads the native renderer into the shell. Restart Plasma Shell
+or sign out and back in to load the upgrade.
 
 Choose **Cerebrum** in Desktop and Wallpaper settings. Browse to your vault
 or leave the folder empty for the bundled sample. Toggle **3D constellation**
@@ -154,9 +218,10 @@ vault, replace `examples/vault` with the quoted path to its root directory.
 No Obsidian installation or plugin is needed.
 
 The scanner prints only counts on success. The wallpaper worker reads files
-locally and sends note titles, links and positions to its local Qt host over
-a private process pipe. Neither mode writes to the vault or uses the network. Filesystem errors can include
-paths. Use a trusted local directory.
+locally and sends note titles, links, positions and optional color data to
+its Qt host over a private process pipe. Neither mode writes to the vault
+or uses the network. Filesystem errors can include paths. Use a trusted
+local directory.
 
 ## How the graph works
 
@@ -174,9 +239,11 @@ paths. Use a trusted local directory.
 - Matching uses lowercase names. A bare wikilink must have a unique match.
   Explicit folder paths start at the vault root. Use `./` or `../` for
   relative paths. Bare Markdown links prefer the source folder.
-- This is a subset of Obsidian semantics. The scanner skips YAML properties,
-  does not resolve frontmatter aliases, and recognizes common media extensions
-  by a fixed list. Tags and attachments do not create nodes.
+- The link resolver skips YAML properties and frontmatter aliases. It uses
+  a fixed list of common media extensions. Tags and attachments do not create
+  nodes. The [color index](crates/cerebrum-core/src/metadata.rs) reads
+  top-level YAML values and inline tags during the same Markdown pass.
+  Invalid YAML leaves the rest of the note available for links and tags.
 
 ## Live layout
 
@@ -219,9 +286,16 @@ the force values used to compute them. Titles, note content, cameras and undo
 history stay out of this exchange. Without a matching live worker the view
 computes its own layout. Other platforms use only the local memory cache.
 
+The [Rust color engine](crates/cerebrum-core/src/coloring) evaluates rules
+when the settings or indexed data change. Frames reuse the last assigned
+colors. The Plasma settings editor requests counts and an optional legend
+from a separate worker only while editing active colors. It needs no layout
+or animation loop.
+
 The [Qt Quick bridge](kde/bridge.cpp) draws geometry and star sprites.
 The [2D renderer](kde/flat.h) batches links and dots together. Its shaders
 antialias circles and keep links one physical pixel wide on scaled screens.
+The [3D shader](kde/shaders/stars.frag) tints each star and halo in a shared batch.
 QML handles desktop settings, animation timing, camera controls, and input.
 The bridge runs inside Plasma, so only worker failures are isolated.
 The [rendering experiment](benchmarks/render/README.md) compares positions
@@ -241,7 +315,7 @@ cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 cargo +stable test --workspace --locked
 ```
 
-Run `./kde/test.sh` for Qt interaction, presets, settings, worker refresh,
+Run `./kde/test.sh` for Qt interaction, presets, coloring, settings, worker refresh,
 pulse rendering, undo and Linux layout handoff checks. These additionally
 use Xvfb, xauth, Qt Test and Python 3. Tests that edit notes or presets
 use temporary directories.

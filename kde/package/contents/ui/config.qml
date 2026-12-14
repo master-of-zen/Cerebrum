@@ -3,6 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
+import "native" as Native
 import "Styles.js" as Styles
 
 Kirigami.FormLayout {
@@ -52,6 +53,38 @@ Kirigami.FormLayout {
     onValuesChanged: Qt.callLater(loadValues)
     Component.onCompleted: loadValues()
 
+    Native.ColorInspector {
+        id: inspector
+        readonly property bool active: editor.visible && editor.editingColors && styles.current.coloring.mode !== "off"
+        readonly property var request: active ? {
+            setting: styles.current.coloring, legend: styles.current.labels > 0
+        } : null
+        readonly property string vault: root.cfg_Vault
+        function reset() {
+            refresh.stop()
+            stop()
+            editor.noteCount = -1
+            editor.colorStats = {}
+            editor.colorProblem = ""
+            if (active) refresh.restart()
+        }
+        onVaultChanged: reset()
+        onRequestChanged: {
+            if (active) refresh.restart()
+            else reset()
+        }
+        onUpdated: (count, stats) => {
+            editor.noteCount = count
+            editor.colorStats = stats
+            editor.colorProblem = count < 0 ? qsTr("Could not read this vault. Check the folder and its Markdown files.") : ""
+        }
+    }
+    Timer {
+        id: refresh
+        interval: 180
+        onTriggered: if (inspector.active) inspector.inspect(inspector.vault, inspector.request)
+    }
+
     RowLayout {
         Kirigami.FormData.label: qsTr("Vault folder")
         Controls.TextField {
@@ -70,6 +103,7 @@ Kirigami.FormLayout {
     Controls.CheckBox { id: pulses; checked: true; text: qsTr("Pulse new links") }
     StyleEditor {
         id: editor
+        objectName: "styleEditor"
         library: styles
         closable: false
         Layout.preferredWidth: 362

@@ -38,57 +38,11 @@ QSGSimpleTextureNode *sky(QQuickWindow *window, QColor background,
   return n;
 }
 
-// One procedurally generated atlas. Columns vary temperature and diffraction,
-// rows vary brightness. Only the projected quads change from frame to frame.
-struct SpriteBatch : QSGGeometryNode {
-  QColor tint, base;
-  std::unique_ptr<QSGTexture> atlas;
-  explicit SpriteBatch(QQuickWindow *window, QColor accent, QColor nodeColor)
-      : tint(accent), base(nodeColor) {
-    constexpr int side = 128;
-    QImage image(4 * side, 8 * side, QImage::Format_ARGB32_Premultiplied);
-    for (int col = 0; col < 4; col++) {
-      QColor hue = col == 0   ? nodeColor
-                   : col == 1 ? QColor(255, 200, 145)
-                              : accent;
-      for (int j = 0; j < side; j++)
-        for (int i = 0; i < side; i++) {
-          double x = std::abs((i + 0.5) / 64. - 1.),
-                 y = std::abs((j + 0.5) / 64. - 1.);
-          double r = std::hypot(x, y);
-          double core = std::exp(-r * r * 175.);
-          double haze = 0.48 * std::exp(-r * 6.) + 0.13 * std::exp(-r * r * 6.);
-          double rays =
-              col == 3 ? 0.62 * std::exp(-std::min(x, y) * 95. - r * 4.) : 0.;
-          double light = qMin(1., core * 1.9 + haze + rays);
-          auto channel = [&](int c) {
-            return int(c + (255 - c) * qMin(1., core * 1.65));
-          };
-          for (int row = 0; row < 8; row++) {
-            auto pixel =
-                qRgba(channel(hue.red()), channel(hue.green()),
-                      channel(hue.blue()), int(255 * light * (row + 1) / 8.));
-            image.setPixel(col * side + i, row * side + j, qPremultiply(pixel));
-          }
-        }
-    }
-    atlas.reset(window->createTextureFromImage(image));
-    auto mat = new QSGTextureMaterial;
-    mat->setTexture(atlas.get());
-    mat->setFiltering(QSGTexture::Linear);
-    setMaterial(mat);
-    setFlag(OwnsMaterial);
-    auto g =
-        new QSGGeometry(QSGGeometry::defaultAttributes_TexturedPoint2D(), 0);
-    g->setDrawingMode(QSGGeometry::DrawTriangles);
-    setGeometry(g);
-    setFlag(OwnsGeometry);
-  }
-};
-
-void drawSprites(QQuickWindow *window, QSGNode *group,
-                 const QVector<Node> &nodes, QColor accent, QColor nodeColor,
-                 double scale, int focus, double strength) {
+// Use the graph's tinted quads for every star, including user-defined colors.
+// The fragment shader draws the core and halo without per-color textures.
+void drawSprites(QSGNode *group, const QVector<Node> &nodes, QColor accent,
+                 QColor nodeColor, double scale, int focus, double strength,
+                 bool grouped) {
   QVector<int> indices;
   for (int i = 0; i < nodes.size(); i++)
     if (nodes[i].depth > 0)
@@ -99,50 +53,36 @@ void drawSprites(QQuickWindow *window, QSGNode *group,
   int batches = (indices.size() + chunk - 1) / chunk;
   while (group->childCount() > batches)
     delete group->lastChild();
-  if (group->firstChild() &&
-      (static_cast<SpriteBatch *>(group->firstChild())->tint != accent ||
-       static_cast<SpriteBatch *>(group->firstChild())->base != nodeColor)) {
-    while (group->firstChild())
-      delete group->firstChild();
-  }
   while (group->childCount() < batches)
-    group->appendChildNode(new SpriteBatch(window, accent, nodeColor));
-  QSGGeometry::TexturedPoint2D *v = nullptr;
+    group->appendChildNode(new GraphBatch(true));
+  GraphVertex *v = nullptr;
   for (int j = 0; j < indices.size(); j++) {
     if (j % chunk == 0) {
-      auto batch = static_cast<SpriteBatch *>(group->childAtIndex(j / chunk));
-      auto g = batch->geometry();
-      int size = qMin(chunk, int(indices.size()) - j) * 6;
-      if (g->vertexCount() != size)
-        g->allocate(size);
-      batch->markDirty(QSGNode::DirtyGeometry);
-      v = g->vertexDataAsTexturedPoint2D();
+      auto batch = static_cast<GraphBatch *>(group->childAtIndex(j / chunk));
+      v = batch->begin(qMin(chunk, int(indices.size()) - j) * 6);
     }
     int i = indices[j];
-    auto &n = nodes[i];
-    int col = n.degree >= 11 || i == focus ? 3
-              : n.degree >= 3              ? 2
-              : n.warm                     ? 1
-                                           : 0;
+    const auto &n = nodes[i];
+    const bool rays = n.degree >= 11 || i == focus;
+    QColor color = n.group.isValid()       ? n.group
+                   : grouped               ? nodeColor
+                   : rays || n.degree >= 3 ? accent
+                   : n.warm                ? QColor(255, 200, 145)
+                                           : nodeColor;
     double intensity = std::clamp(0.8 * n.depth * n.depth, 0.2, 1.);
     if (focus >= 0)
       intensity = (i == focus || n.neighbor) ? 1. : 0.25;
     const double flash = n.recent ? strength : 0.;
     intensity = std::lerp(intensity, 1., flash);
-    int row = qBound(0, int(intensity * 8), 7);
-    double radius = scale * n.radius * 5.6 * n.depth *
-                    (i == focus ? 1.55 : 1. + .48 * flash);
+    const double radius = scale * n.radius * 5.6 * n.depth *
+                          (i == focus ? 1.55 : 1. + .48 * flash);
+    const GraphInk ink(pulseTint(color, Qt::white, flash * .30),
+                       n.opacity * intensity);
+    const float kind = (rays ? 2.f : 1.f) * (n.group.isValid() ? -1 : 1);
     auto corner = [&](float dx, float dy) {
-      auto p = n.pos + QPointF(2 * dx - 1, 2 * dy - 1) * radius;
-      (v++)->set(p.x(), p.y(), (col + 0.005 + 0.99 * dx) / 4.,
-                 (row + 0.005 + 0.99 * dy) / 8.);
+      return ink.vertex(n.pos + QPointF(dx, dy) * radius, dx, dy, kind);
     };
-    corner(0, 0);
-    corner(1, 0);
-    corner(1, 1);
-    corner(0, 0);
-    corner(1, 1);
-    corner(0, 1);
+    quad(v, corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1));
   }
 }
 } // namespace

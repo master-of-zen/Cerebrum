@@ -6,6 +6,7 @@ Scene {
     spatial: style.spatial
     minimal: !spatial && style.minimal
     forces: style.forces
+    coloring: style.coloring ?? ({})
     color: style.background
     nodeColor: style.node
     linkColor: style.link

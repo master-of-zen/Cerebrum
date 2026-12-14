@@ -8,7 +8,7 @@ cp -R kde/package/. "$out/"
 native="$out/contents/ui/native"
 qsb=$(pkg-config --variable=bindir Qt6Core)/qsb
 if ! test -x "$qsb"; then qsb=qsb; fi
-for shader in graph.vert graph.frag; do
+for shader in graph.vert graph.frag stars.frag; do
     "$qsb" --qt6 -o "$native/$shader.qsb.new" "kde/shaders/$shader"
     mv "$native/$shader.qsb.new" "$native/$shader.qsb"
 done
