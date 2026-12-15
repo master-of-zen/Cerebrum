@@ -36,7 +36,7 @@ function defaults(space) {
         background: space ? "#050810" : "#23252b", accent: space ? "#89caff" : "#b4a0ff",
         node: space ? "#bed3fa" : "#bec5cd", link: space ? "#89caff" : "#414141",
         size: 100, opacity: space ? 23 : 100, labels: space ? 7 : 100, labelSize: space ? 13 : 16,
-        motion: space ? 0 : 2, fps: 20, speed: 100,
+        motion: space ? 0 : 1, fps: 20, speed: 100,
         coloring: defaultColoring(),
         forces: {center: 100, repel: 100, link: 100, distance: 100}
     }
@@ -69,7 +69,6 @@ function sanitized(values, space) {
         if (Number.isInteger(values[k]))
             style[k] = Math.max(bounds[k][0], Math.min(bounds[k][1], values[k]))
     }
-    if (!space && style.motion === 1) style.motion = 0
     return style
 }
 

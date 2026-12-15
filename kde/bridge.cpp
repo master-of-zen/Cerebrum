@@ -392,12 +392,12 @@ public:
   }
   Q_INVOKABLE void frame(double t, double x, double y, bool down, bool use3d,
                          double yaw, double pitch, double zoom, double speed,
-                         const QVariantMap &forces, bool holdScale) {
+                         const QVariantMap &forces, bool holdScale, bool galaxy) {
     if (!worker || width() < 1 || height() < 1)
       return;
     pending =
         QString(
-            "%1 %2 %3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18\n")
+            "%1 %2 %3 %4 %5 %6 %7 %8 %9 %10 %11 %12 %13 %14 %15 %16 %17 %18 %19\n")
             .arg(width())
             .arg(height())
             .arg(t, 0, 'f', 3)
@@ -416,6 +416,7 @@ public:
             .arg(forces.value("link", 100).toInt())
             .arg(forces.value("distance", 100).toInt())
             .arg(int(holdScale))
+            .arg(int(galaxy))
             .toLatin1();
     dispatch();
   }

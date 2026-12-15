@@ -437,15 +437,18 @@ Rectangle {
                 spacing: 5
                 Layout.fillWidth: true
                 Repeater {
-                    model: editor.library.spatial ? ["Slow orbit","Glide","Still"] : ["Slow drift","Settle"]
+                    model: editor.library.spatial ? ["Slow orbit","Glide","Still"] : ["Slow drift","Galaxy","Settle"]
                     Action {
                         required property string modelData
                         required property int index
-                        readonly property int code: index === 1 && !editor.library.spatial ? 2 : index
+                        objectName: "motion" + modelData
                         Layout.fillWidth: true
                         text: modelData
-                        primary: editor.look.motion === code
-                        onClicked: editor.library.change("motion",code)
+                        C.ToolTip.visible: hovered && !editor.library.spatial && index === 1
+                        C.ToolTip.delay: 400
+                        C.ToolTip.text: qsTr("Galaxy keeps the center quiet and turns outer notes faster.")
+                        primary: editor.look.motion === index
+                        onClicked: editor.library.change("motion",index)
                     }
                 }
             }

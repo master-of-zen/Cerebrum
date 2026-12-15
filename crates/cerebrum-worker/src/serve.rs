@@ -202,6 +202,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     let mut layout_dirty = true;
     let mut topology = true;
     let mut last_step = Instant::now();
+    let mut stirring = false;
     let mut accumulator = 0f32;
     let mut loading = false;
     let mut dirty = false;
@@ -321,10 +322,13 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 }
                 let camera =
                     (spatial > 0.).then_some(cerebrum_core::space::Camera { yaw, pitch, zoom });
-                // Older clients omit the flag and always follow the fitted view.
-                let (extra, hold_scale) = match extra {
-                    [options @ .., hold] if options.len() == 7 => (options, *hold > 0.),
-                    _ => (extra, false),
+                // Both flags were added after the original frame format.
+                let (extra, hold_scale, galaxy) = match extra {
+                    [options @ .., hold, galaxy] if options.len() == 7 => {
+                        (options, *hold > 0., *galaxy > 0.)
+                    }
+                    [options @ .., hold] if options.len() == 7 => (options, *hold > 0., false),
+                    _ => (extra, false, false),
                 };
                 let (scale, minimal, speed, forces) = match *extra {
                     [] => (1., false, 0., Forces::default()),
@@ -359,15 +363,23 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     scene.flat.zoom = zoom;
                 }
                 let now = Instant::now();
+                let elapsed = (now - last_step).as_secs_f32();
                 // Integrate in fixed ticks, with bounded catch-up after suspend.
                 let live = camera.is_none() && speed > 0.;
                 if live {
-                    accumulator += (now - last_step).as_secs_f32().min(0.1) * 48. * speed;
+                    accumulator += elapsed.min(0.1) * 48. * speed;
                 }
                 last_step = now;
                 let ticks = accumulator as u16;
                 accumulator -= ticks as f32;
                 scene.advance(forces, ticks, live);
+                // Don't charge a new view or a resumed view for time spent
+                // stopped. Allow the full interval at a one-frame-per-second cap.
+                let moving = live && galaxy && down <= 0. && scene.at_rest();
+                if stirring && moving {
+                    layout_dirty |= scene.stir(elapsed.min(1.) * speed);
+                }
+                stirring = moving;
                 let pointer = (x >= 0. && y >= 0.).then_some([x, y]);
                 if animation
                     .as_ref()
@@ -396,7 +408,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 } else if layout_dirty {
                     // A transition interpolates screen positions only. Its
                     // destination anchors are ready for a newly opened view.
-                    memory.remember(layout_id, scene.layout());
+                    memory.snapshot(layout_id, &scene);
                     layout_dirty = false;
                 }
                 send(

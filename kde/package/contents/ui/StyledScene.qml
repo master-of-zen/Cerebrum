@@ -15,7 +15,6 @@ Scene {
     linkOpacity: style.opacity / 100
     labelLimit: hideLabels ? 0 : style.labels
     labelSize: style.labelSize
-    drift: style.motion === 0
     motion: style.motion
     speed: style.speed / 100
     fps: style.fps

@@ -120,7 +120,9 @@ Item {
             styles.spatial = true
             compare(styles.current.coloring.mode, "off")
             matches(0)
-            wait(100)
+            // Wait for the 2D title fade to finish before comparing star colors.
+            tryCompare(scene, "labelFade", 1)
+            waitForRendering(scene, 250)
             const cosmos = grabImage(scene)
             press("copyNodeColors")
             matches(3)

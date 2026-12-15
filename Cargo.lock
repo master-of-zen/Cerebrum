@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "cerebrum-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "glam",
  "percent-encoding",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "cerebrum-worker"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "blake3",
  "cerebrum-core",

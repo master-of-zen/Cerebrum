@@ -80,7 +80,7 @@ Window {
             case Qt.Key_Minus: zoomAt(width/2,height/2,1/1.5); break
             case Qt.Key_2: library.spatial = false; break
             case Qt.Key_3: library.spatial = true; break
-            case Qt.Key_M: if(spatial) library.change("motion",(motion+1)%3); break
+            case Qt.Key_M: library.change("motion",(motion+1)%3); break
             }
         }
     }
@@ -125,6 +125,11 @@ Window {
     }
     Rectangle {
         id: toolbar
+        readonly property var actions: [
+            "2D", "3D", scene.spatial ? "Slow orbit" : "Slow drift",
+            scene.spatial ? "Glide" : "Galaxy", scene.spatial ? "Still" : "Settle",
+            "Labels", scene.paused ? "Resume" : "Pause", "Reset", "Presets", "Observatory"
+        ]
         enabled: opacity > 0.5
         opacity: !scene.minimal || preview.controlsPinned || nearControls.hovered
                  || preview.panelOpen || welcome.running ? 1 : 0
@@ -143,12 +148,12 @@ Window {
             anchors.centerIn: parent
             spacing: 3
             Repeater {
-                model: ["2D", "3D", "Slow orbit", "Glide", "Still", "Labels", scene.paused ? "Resume" : "Pause", "Reset", "Presets", "Observatory"]
+                model: toolbar.actions.length
                 Rectangle {
-                    required property string modelData
                     required property int index
-                    objectName: "toolbar" + modelData
-                    visible: (scene.spatial || index < 2 || index >= 5) && (index !== 5 || !Qt.application.arguments.includes("--no-labels"))
+                    readonly property string actionName: toolbar.actions[index]
+                    objectName: "toolbar" + actionName
+                    visible: index !== 5 || !Qt.application.arguments.includes("--no-labels")
                     readonly property bool active: index < 2 ? index === Number(scene.spatial)
                         : index < 5 ? index === scene.motion + 2
                         : index === 5 ? scene.labelLimit > 0
@@ -159,7 +164,7 @@ Window {
                     radius: 8
                     Text {
                         id: caption
-                        text: modelData
+                        text: parent.actionName
                         anchors.centerIn: parent
                         font.pixelSize: 12
                         font.weight: Font.Medium

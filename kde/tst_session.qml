@@ -38,6 +38,9 @@ Item {
         }
 
         function test_activity() {
+            // Compare just the pulse pixels and restored layout without any
+            // background motion.
+            library.change("motion",2)
             tryCompare(scene, "count", 5)
             tryCompare(scene, "settling", false)
             compare(scene.linkCount, 3)
@@ -123,6 +126,16 @@ Item {
             compare(app.panel, "observatory")
             mouseClick(open)
             verify(!app.panelOpen)
+            const galaxy = findChild(app.contentItem, "toolbarGalaxy")
+            verify(galaxy.visible && galaxy.active)
+            mouseClick(findChild(app.contentItem, "toolbarSettle"))
+            verify(!galaxy.active)
+            mouseClick(galaxy)
+            verify(galaxy.active)
+            mouseClick(findChild(app.contentItem, "toolbar3D"))
+            tryVerify(() => findChild(app.contentItem, "toolbarSlow orbit")?.active)
+            mouseClick(findChild(app.contentItem, "toolbar2D"))
+            tryVerify(() => findChild(app.contentItem, "toolbarGalaxy")?.active)
         }
     }
 }

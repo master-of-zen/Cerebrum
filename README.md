@@ -8,7 +8,8 @@ and a Rust worker. It can display a 2D force-directed graph or a 3D constellatio
 The default **Obsidian** look fits the entire graph on a dark background.
 Thin gray links connect pale dots. Hubs grow with the number of links.
 Zoom in to fade in titles, or hover over a note to see its title and neighbors.
-The layout settles to rest so an unchanged wallpaper can stay idle.
+After the initial layout settles, **Galaxy** gently turns the outer notes
+around a quiet center. Choose **Settle** to leave an unchanged wallpaper idle.
 
 ## Preview on Linux
 
@@ -37,7 +38,7 @@ edge to reveal the controls in the minimal view, or use the keyboard.
 | O | Open or close the Observatory and replay the latest new links |
 | P | Open or close the preset editor |
 | G | Open or close **Node colors** |
-| M | Cycle Slow orbit, Glide, and Still in 3D |
+| M | Cycle Slow drift, Galaxy and Settle in 2D, or Slow orbit, Glide and Still in 3D |
 | Space | Pause or resume motion and force simulation |
 | Hover / drag a note | Highlight neighbors or pull the note and its connections |
 | Drag empty space | Pan in 2D or rotate in 3D |
@@ -85,7 +86,7 @@ Switching views keeps your edits for each one while the preview is open.
 
 | View | Default | Other looks |
 | --- | --- | --- |
-| 2D graph | Obsidian, settles to rest | Graphite, cool accents and slow drift · Fieldwork, a light graph · Tidepool, a drifting teal graph |
+| 2D graph | Obsidian, gentle Galaxy motion | Graphite, cool accents and slow drift · Fieldwork, a light graph · Tidepool, a drifting teal graph |
 | 3D constellation | Deep space, slow orbit | Rose nebula, a pink glide · Solar dust, a still amber sky |
 
 1. Select a thumbnail or choose a style from **Personal**. The preview
@@ -102,8 +103,12 @@ Switching views keeps your edits for each one while the preview is open.
    the preview keeps its scale so you can see the effect on spacing. Click
    **Fit graph** or press **R** to frame all the notes again. The wallpaper
    automatically fits the layout. **Reset forces** keeps the rest of the
-   style. Choose **Settle** for an idle graph or **Slow drift**
-   for continuous motion after the layout settles.
+   style.
+
+   Choose motion under **Appearance** or **Forces**. **Galaxy** stirs the
+   layout clockwise, with the strongest push at the rim. **Speed** adjusts
+   the rate. **Slow drift** gives each note a small independent motion.
+   **Settle** stops automatic motion, waking for edits and interaction.
 4. Choose **Node colors** to assign colors by folder, tag, property, link
    count or community. Leave it **Off** for the original appearance.
 5. Enter a new name and click **Save**. **Revert** discards edits to the
@@ -184,7 +189,7 @@ Rust executable are built for the local system.
 kpackagetool6 -t Plasma/Wallpaper -i "$PWD/target/kde/io.github.master_of_zen.cerebrum"
 ```
 
-For an existing 0.1 installation, build first and use `-u` in place of
+For an existing installation, build first and use `-u` in place of
 `-i`. Plasma loads the native renderer into the shell. Restart Plasma Shell
 or sign out and back in to load the upgrade.
 
@@ -196,7 +201,8 @@ keeps a separate copy of both views' settings. Updating or deleting a preset
 in the library leaves the applied wallpaper unchanged. Select the updated
 style and apply again to pick up changes. Hover starts off and dragging
 and zooming are preview-only. Existing saved looks keep their appearance.
-Select **Obsidian** and click **Apply** to switch an existing desktop.
+To turn on Galaxy without replacing your colors, select **Galaxy** under
+**2D style → Forces** and click **Apply**.
 
 To uninstall, first switch to another wallpaper, then run
 
@@ -251,8 +257,15 @@ Related notes start near one another. The [Rust solver](crates/cerebrum-core/src
 balances repulsion, link springs and a pull toward the center. A Barnes–Hut
 quadtree approximates the repulsion of distant groups while nearby notes
 interact directly. Simulation steps run at a fixed time interval and cool
-to rest after startup, dragging or a change to the forces. The 2D view
-uses a uniform scale on wide and tall screens.
+after startup, dragging or a change to the forces. The 2D view fits a circle
+so turning the graph does not change its scale.
+
+Galaxy then applies a tangential push in graph space. Angular speed grows
+with the square of the distance from the center, measured relative to the
+outermost note. At 100% speed the worker predicts four poses per second,
+using the existing springs and repulsion to keep the groups together.
+It interpolates between poses at the selected frame rate. A second view
+can take its starting positions from this moving layout.
 
 During a refresh, existing notes stay loosely anchored to their last
 positions. New notes start near a retained

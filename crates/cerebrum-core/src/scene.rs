@@ -1,5 +1,5 @@
 //! Layout and interaction in logical pixels. No graphics API dependencies.
-use crate::forces::{Forces, HUB_FANOUT, Solver};
+use crate::forces::{Forces, Galaxy, HUB_FANOUT, Solver};
 use crate::{
     Graph,
     space::{Camera, constellation},
@@ -26,7 +26,7 @@ impl Default for FlatView {
 
 /// An in-memory pose in graph units. The host matches the graph before
 /// restoring it. Camera, interaction, titles and links are deliberately absent.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     pub anchors: Vec<[f32; 2]>,
     pub forces: Forces,
@@ -56,6 +56,7 @@ pub struct Scene {
     drag_moved: bool,
     pub flat: FlatView,
     solver: Solver,
+    galaxy: Galaxy,
     settings: Forces,
     remaining: u16,
     extent: f32,
@@ -69,10 +70,18 @@ impl Scene {
     }
 
     pub fn layout(&self) -> Layout {
-        Layout {
-            anchors: self.anchors.iter().map(Vec2::to_array).collect(),
-            forces: self.settings,
-        }
+        let mut layout = Layout::default();
+        self.copy_layout(&mut layout);
+        layout
+    }
+
+    /// Reuse the current session snapshot's storage when the graph is moving.
+    pub fn copy_layout(&self, layout: &mut Layout) {
+        layout.forces = self.settings;
+        layout.anchors.clear();
+        layout
+            .anchors
+            .extend(self.anchors.iter().map(Vec2::to_array));
     }
 
     /// A 3D or paused view has a stationary layout even if it has ticks
@@ -134,6 +143,7 @@ impl Scene {
             fixed_extent: previous.and_then(|p| p.fixed_extent),
             settings,
             solver,
+            galaxy: Galaxy::default(),
             dynamic: false,
             flat: previous.map_or_else(FlatView::default, |p| p.flat),
             remaining: if saved.is_none() && previous.is_none() && n > 1 {
@@ -170,6 +180,7 @@ impl Scene {
         if self.remaining == 0 {
             return false;
         }
+        self.galaxy.reset();
         if ticks > 0 {
             self.world = None;
         }
@@ -190,6 +201,28 @@ impl Scene {
 
     pub fn settling(&self) -> bool {
         self.dynamic && self.remaining > 0 && self.anchors.len() > 1
+    }
+
+    /// Apply continuous, low-energy rotation after the initial solve. The
+    /// caller supplies elapsed animation time, already scaled by speed.
+    pub fn stir(&mut self, seconds: f32) -> bool {
+        if !self.dynamic
+            || !self.at_rest()
+            || self.anchors.len() < 2
+            || seconds <= 0.
+            || !seconds.is_finite()
+        {
+            return false;
+        }
+        self.galaxy.advance(
+            &mut self.anchors,
+            &mut self.solver,
+            self.settings,
+            seconds.min(3.),
+        );
+        self.extent = bounds(&self.anchors);
+        self.world = None;
+        true
     }
 
     /// While tuning forces, keep a world unit the same size on screen. An
@@ -294,6 +327,7 @@ impl Scene {
                 self.anchors[i] += movement;
                 if movement.length_squared() > 0.000001 {
                     self.world = None;
+                    self.galaxy.reset();
                     self.drag_moved = true;
                     self.remaining = 120;
                 }
@@ -309,11 +343,14 @@ impl Scene {
     }
 }
 
+// Fit the same disk in every 2D mode. An axis-aligned box changes size as
+// the outermost notes turn, making the camera zoom in and out on its own.
 fn bounds(anchors: &[Vec2]) -> f32 {
     anchors
         .iter()
-        .map(|p| p.abs().max_element())
-        .fold(1.5f32, f32::max)
+        .map(|p| p.length_squared())
+        .fold(1.5 * 1.5, f32::max)
+        .sqrt()
 }
 
 // A note's phase must be independent of its sorted index. Inserting a file

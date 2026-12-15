@@ -96,6 +96,22 @@ with tempfile.TemporaryDirectory() as folder:
                 assert meta is None
             assert frame(options=adjusted) == (None, resting, 0)
             assert not select.select([worker.stdout], [], [], 0.15)[0]
+            # Galaxy moves the actual layout without triggering a rescan,
+            # an endless settling flag, or any 3D camera motion.
+            orbit = adjusted + " 1"
+            assert frame(options=orbit) == (None, resting, 0)
+            time.sleep(.12)
+            meta, spun, phase = frame(options=orbit)
+            assert not meta and not phase and spun != resting
+            assert frame(options=adjusted) == (None, spun, 0)
+            time.sleep(.12)
+            assert frame(options=adjusted) == (None, spun, 0)
+            _, space, phase = frame(True, orbit)
+            assert not phase
+            time.sleep(.12)
+            assert frame(True, orbit) == (None, space, 0)
+            assert frame(options=orbit)[1] == spun
+            resting = spun
             # A style or attribute edit must not restart physics or flash links.
             rules = {"mode": "groups", "groups": [
                 {"query": "tag:#work", "color": "#ab00fe"},

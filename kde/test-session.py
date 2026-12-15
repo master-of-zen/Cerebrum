@@ -33,8 +33,9 @@ class View:
             out.extend(chunk)
         return out
 
-    def frame(self, pointer=(-1, -1), down=0, camera=(0, 0, 1)):
-        args = (900, 600, 0, *pointer, down, 0, *camera, .6, 1, 3, 100, 100, 100, 100, 0)
+    def frame(self, pointer=(-1, -1), down=0, camera=(0, 0, 1), galaxy=False):
+        args = (900, 600, 0, *pointer, down, 0, *camera, .6, 1, 3, 100, 100, 100, 100, 0,
+                int(galaxy))
         self.process.stdin.write((" ".join(map(str,args))+"\n").encode())
         self.process.stdin.flush()
         packet = self.read(struct.unpack("<I",self.read(4))[0])
@@ -126,6 +127,22 @@ with tempfile.TemporaryDirectory() as tmp:
         meta, _, flags = fresh.frame()
         assert not meta.get("sharedLayout") and flags
         assert fresh.settle() == baseline
+        # A moving wallpaper hands off the *latest* pose, then each view
+        # moves independently. No peer needs to wait for Galaxy to stop.
+        assert fresh.frame(galaxy=True) == ({}, baseline, 0)
+        latest = baseline
+        for _ in range(2):
+            time.sleep(.1)
+            meta, points, flags = fresh.frame(galaxy=True)
+            assert not meta and not flags and points != latest
+            latest = points
+        peer = open_view(first)
+        meta, points, flags = peer.frame()
+        assert meta["sharedLayout"] and points == latest and not flags
+        time.sleep(.1)
+        assert fresh.frame(galaxy=True)[1] != latest
+        assert peer.frame()[1] == latest
+        peer.close()
         fresh.close()
         assert set(Path(tmp).iterdir()) == {first,other}
         for directory in (first,other):
@@ -135,4 +152,4 @@ with tempfile.TemporaryDirectory() as tmp:
             if view.process.poll() is None:
                 view.process.kill()
                 view.process.wait()
-print("Session handoff, private controls, same-group links, undo and last-view cleanup passed")
+print("Session handoff, Galaxy, private controls, same-group links, undo and last-view cleanup passed")

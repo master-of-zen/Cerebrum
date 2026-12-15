@@ -22,6 +22,7 @@ pub struct Preset {
     pub labels: u8,
     #[serde(default = "default_label_size")]
     pub label_size: u8,
+    /// 2D: slow drift, Galaxy, settle. 3D: slow orbit, glide, still.
     pub motion: u8,
     pub fps: u8,
     pub speed: u16,
@@ -57,7 +58,6 @@ impl Preset {
             || !(1..=60).contains(&self.fps)
             || !(10..=300).contains(&self.speed)
             || self.motion > 2
-            || (!self.spatial && self.motion == 1)
         {
             return Err("A style setting is outside its allowed range.");
         }

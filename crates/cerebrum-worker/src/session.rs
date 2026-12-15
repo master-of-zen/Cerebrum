@@ -1,7 +1,10 @@
 //! Volatile layout memory. No state files, vault writes or external service.
 //! A view may seed itself from another live view once, at startup. Subsequent
 //! changes use only its own memory, including an undo of a recent vault edit.
-use cerebrum_core::{Graph, scene::Layout};
+use cerebrum_core::{
+    Graph,
+    scene::{Layout, Scene},
+};
 use std::{
     collections::VecDeque,
     path::Path,
@@ -45,8 +48,21 @@ impl Memory {
         }
     }
 
-    pub fn remember(&self, id: Key, layout: Layout) {
+    pub fn snapshot(&self, id: Key, scene: &Scene) {
         let mut entries = self.layouts.lock().unwrap();
+        // A running Galaxy updates the handoff pose every frame. Reuse its
+        // buffer unless a peer or the background loader still holds it.
+        if let Some((key, layout)) = entries.front_mut()
+            && *key == id
+            && let Some(current) = Arc::get_mut(layout)
+        {
+            scene.copy_layout(current);
+            return;
+        }
+        Self::remember(&mut entries, id, scene.layout());
+    }
+
+    fn remember(entries: &mut History, id: Key, layout: Layout) {
         entries.retain(|(k, _)| *k != id);
         entries.push_front((id, Arc::new(layout)));
         // Keep just a few poses for undo. Bound additional memory on big vaults.
@@ -96,23 +112,25 @@ mod tests {
     #[test]
     fn memory_replaces_a_pose_and_evicts_old_graphs_within_budget() {
         let memory = Memory::default();
+        let remember =
+            |id, layout| Memory::remember(&mut memory.layouts.lock().unwrap(), id, layout);
         let pose = |n| Layout {
             anchors: vec![[0., 1.]; n],
             forces: Default::default(),
         };
         let id = |i| blake3::hash(&[i]);
         for i in 0..4 {
-            memory.remember(id(i), pose(1));
+            remember(id(i), pose(1));
         }
-        memory.remember(id(0), pose(2));
-        memory.remember(id(4), pose(3));
+        remember(id(0), pose(2));
+        remember(id(4), pose(3));
         assert_eq!(memory.recall(id(0)).unwrap().anchors.len(), 2);
         assert!(memory.recall(id(1)).is_none());
         assert!(memory.recall(id(2)).is_some());
-        memory.remember(id(5), pose(262145));
+        remember(id(5), pose(262145));
         assert!(memory.recall(id(4)).is_none());
         assert!(memory.recall(id(5)).is_some());
-        memory.remember(id(6), pose(0));
+        remember(id(6), pose(0));
         assert!(memory.recall(id(5)).is_none());
         assert!(memory.recall(id(6)).is_some());
     }

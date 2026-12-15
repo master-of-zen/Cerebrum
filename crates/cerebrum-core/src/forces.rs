@@ -177,6 +177,57 @@ pub(crate) struct Solver {
     springs: Vec<Spring>,
 }
 
+/// A short segment of the Galaxy flow, in graph units. Predicting one pose
+/// per quarter second lets the renderer sample it at any frame rate without
+/// rebuilding the Barnes–Hut tree on every frame.
+#[derive(Clone, Default)]
+pub(crate) struct Galaxy {
+    target: Vec<Vec2>,
+    remaining: f32,
+}
+
+impl Galaxy {
+    const STEP: f32 = 0.25;
+    const EDGE_RADIANS_PER_SECOND: f32 = 0.03;
+
+    pub fn reset(&mut self) {
+        self.remaining = 0.;
+    }
+
+    pub fn advance(
+        &mut self,
+        points: &mut [Vec2],
+        solver: &mut Solver,
+        settings: Forces,
+        mut seconds: f32,
+    ) {
+        while seconds > 0. {
+            if self.remaining == 0. {
+                self.target.clear();
+                self.target.extend_from_slice(points);
+                let radius2 = points.iter().map(|p| p.length_squared()).fold(0., f32::max);
+                let turn = Self::EDGE_RADIANS_PER_SECOND * Self::STEP / radius2.max(1e-6);
+                for p in &mut self.target {
+                    // Angular speed rises quadratically with radius. Rotate
+                    // exactly so the tangential push never pumps points outward.
+                    *p = Vec2::from_angle(turn * p.length_squared()).rotate(*p);
+                }
+                // Springs, repulsion and contact still constrain the moving
+                // graph. Without them, differential rotation winds up links.
+                solver.tick(&mut self.target, settings, 0.12, &[], None);
+                self.remaining = Self::STEP;
+            }
+            let dt = seconds.min(self.remaining);
+            let fraction = dt / self.remaining;
+            for (p, &target) in points.iter_mut().zip(&self.target) {
+                *p = p.lerp(target, fraction);
+            }
+            self.remaining -= dt;
+            seconds -= dt;
+        }
+    }
+}
+
 impl Solver {
     pub fn new(links: &[(usize, usize)], degrees: &[usize]) -> Self {
         let springs = links

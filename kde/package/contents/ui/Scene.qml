@@ -7,7 +7,8 @@ Rectangle {
     property string vault: ""
     property bool interactive: false
     property bool allowDrag: false
-    property bool drift: true
+    property bool drift: motion === 0
+    readonly property bool galaxy: !spatial && motion === 1
     property bool spatial: false
     property bool minimal: false
     property var forces: ({})
@@ -95,7 +96,8 @@ Rectangle {
         graph.frame(drift ? phase : 0, inside && !orbiting ? input.mouseX : -1,
                     inside && !orbiting ? input.mouseY : -1, inside && input.pressed && !orbiting,
                     spatial, spatial ? angle : panX, spatial ? tilt : panY, magnification,
-                    !spatial && !paused && forces.center !== undefined ? speed : 0, forces, holdScale)
+                    !spatial && !paused && forces.center !== undefined ? speed : 0,
+                    forces, holdScale, galaxy && moving)
     }
     function reload() {
         graph.start(vault)
@@ -107,7 +109,8 @@ Rectangle {
     onHeightChanged: requestFrame()
     onVisibleChanged: requestFrame()
     onInteractiveChanged: requestFrame()
-    readonly property bool moving: !paused && !input.pressed && (spatial ? motion !== 2 : drift) && count > 0
+    readonly property bool moving: !paused && !input.pressed && count > 0
+                                   && (spatial ? motion !== 2 : count > 1 && (drift || galaxy))
     Timer {
         interval: Math.ceil(1000 / Math.min(60, Math.max(1,scene.fps)))
         running: scene.visible && (scene.moving || graph.transitioning || graph.pulsing) && !scene.status
@@ -122,7 +125,7 @@ Rectangle {
             if (scene.spatial) {
                 if (scene.motion === 0) scene.yaw += scene.speed * interval * 0.000042
                 else scene.travel += scene.speed * interval / 1000
-            } else scene.phase += scene.speed * interval / 1000
+            } else if (scene.drift) scene.phase += scene.speed * interval / 1000
             scene.requestFrame()
         }
     }

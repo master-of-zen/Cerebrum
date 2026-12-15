@@ -1,4 +1,8 @@
-use cerebrum_core::{Graph, forces::Forces, scene::Scene};
+use cerebrum_core::{
+    Graph,
+    forces::Forces,
+    scene::{Layout, Scene},
+};
 use glam::Vec2;
 
 fn graph() -> Graph {
@@ -206,4 +210,99 @@ fn stable_timing_independent_of_frame_rate_and_mouse_event_count() {
         assert_eq!(a.positions, b.positions);
     }
     assert!(!a.settling());
+}
+
+#[test]
+fn galaxy_stirs_the_rim_more_than_the_center_in_graph_space() {
+    // Mirrored pairs cancel the ordinary forces at the origin. The sideways
+    // velocities on the x axis come from Galaxy, not the radial center pull.
+    let layout = Layout {
+        anchors: vec![[0., 0.], [2., 0.], [-2., 0.], [8., 0.], [-8., 0.]],
+        forces: Forces::default(),
+    };
+    let graph = Graph {
+        notes: (0..5).map(|i| format!("{i}.md")).collect(),
+        ..Default::default()
+    };
+    let mut scene = Scene::with_layout(graph, None, Some(&layout));
+    scene.advance(layout.forces, 0, true);
+    assert!(scene.stir(0.25));
+    let p = scene.layout().anchors;
+    assert!(Vec2::from(p[0]).length() < 1e-6);
+    assert!(p[1][1] > 0. && p[3][1] > 40. * p[1][1]);
+    assert!(p[2][1] < 0. && p[4][1] < 40. * p[2][1]);
+    assert!(!scene.settling());
+}
+
+#[test]
+fn galaxy_stays_coherent_across_frame_caps_and_long_runs() {
+    let mut a = Scene::new(graph(), None);
+    settle(&mut a, Forces::default());
+    let mut b = a.clone();
+    let mean_link = |scene: &Scene| {
+        let p = scene.layout().anchors;
+        scene
+            .graph
+            .links
+            .iter()
+            .map(|&(i, j)| Vec2::from(p[i]).distance(p[j].into()))
+            .sum::<f32>()
+            / scene.graph.links.len() as f32
+    };
+    let initial = mean_link(&a);
+    for _ in 0..10 {
+        a.stir(1.);
+        for _ in 0..20 {
+            b.stir(0.05);
+        }
+    }
+    for (x, y) in a.layout().anchors.iter().zip(b.layout().anchors) {
+        assert!(Vec2::from(*x).distance(y.into()) < 0.001);
+    }
+    for _ in 0..200 {
+        assert!(a.stir(3.));
+        a.frame([1200., 720.], 0., None, false, None);
+        assert!(
+            a.positions
+                .iter()
+                .all(|p| (0.0..=1200.).contains(&p.x) && (0.0..=720.).contains(&p.y))
+        );
+        // Rotation through a corner must not make the fitted view zoom.
+        let rim = a
+            .positions
+            .iter()
+            .map(|p| p.distance(Vec2::new(600., 360.)))
+            .fold(0., f32::max);
+        assert!((rim - 0.48 * 720.).abs() < 0.001);
+    }
+    assert!(mean_link(&a) < 1.5 * initial);
+}
+
+#[test]
+fn galaxy_respects_pause_drag_and_reheating() {
+    let settings = Forces::default();
+    let size = [1200., 720.];
+    let mut scene = Scene::new(graph(), None);
+    settle(&mut scene, settings);
+    scene.stir(0.1);
+    let frozen = scene.layout();
+    scene.advance(settings, 0, false);
+    assert!(!scene.stir(1.));
+    assert_eq!(scene.layout(), frozen);
+    scene.advance(settings, 0, true);
+    scene.frame(size, 0., None, false, None);
+    let point = scene.positions[0].to_array();
+    scene.frame(size, 0., Some(point), true, None);
+    assert!(!scene.stir(1.));
+    scene.frame(size, 0., Some([760., 410.]), true, None);
+    scene.frame(size, 0., None, false, None);
+    assert!(!scene.stir(1.));
+    settle(&mut scene, settings);
+    let released = scene.positions[0];
+    scene.frame(size, 0., None, false, None);
+    assert_ne!(released, scene.positions[0]);
+    let before = scene.positions[0];
+    assert!(scene.stir(0.05));
+    scene.frame(size, 0., None, false, None);
+    assert!(scene.positions[0].distance(before) < 2.);
 }
