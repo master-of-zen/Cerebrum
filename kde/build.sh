@@ -1,7 +1,11 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-cargo +stable build --release --locked -p cerebrum-worker
+if command -v rustup >/dev/null 2>&1; then
+    cargo +stable build --release --locked -p cerebrum-worker
+else
+    cargo build --release --locked -p cerebrum-worker
+fi
 out=target/kde/io.github.master_of_zen.cerebrum
 mkdir -p "$out"
 cp -R kde/package/. "$out/"
@@ -22,3 +26,4 @@ if ! test -x "$moc"; then moc=moc; fi
 c++ -O3 -std=c++20 -shared -fPIC -Itarget/kde -Ikde kde/bridge.cpp -o "$native/libcerebrum.so.new" $(pkg-config --cflags --libs Qt6Quick) -ldl
 mv "$native/libcerebrum.so.new" "$native/libcerebrum.so"
 cp kde/Preview.qml kde/Observatory.qml target/kde/
+kde/build-app.sh

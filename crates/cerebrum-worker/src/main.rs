@@ -2,10 +2,11 @@
 mod presets;
 mod serve;
 mod session;
+mod wallpaper;
 use std::{env, io, path::PathBuf, process::ExitCode};
 
 const USAGE: &str = "Usage: cerebrum-worker (scan|serve|colors) <vault-directory>
-       cerebrum-worker presets < request.json";
+       cerebrum-worker (presets|wallpaper) < request.json";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -29,13 +30,20 @@ fn main() -> ExitCode {
                 }
             }
         }
-        (Some(command), None, None) if command == "presets" => match presets::run() {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("{e}");
-                ExitCode::FAILURE
+        (Some(command), None, None) if command == "presets" || command == "wallpaper" => {
+            let result = if command == "presets" {
+                presets::run()
+            } else {
+                wallpaper::run()
+            };
+            match result {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
             }
-        },
+        }
         (Some(flag), None, None) if flag == "--help" || flag == "-h" => {
             println!("{USAGE}");
             ExitCode::SUCCESS

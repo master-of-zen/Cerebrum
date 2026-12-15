@@ -6,6 +6,7 @@ import QtQuick.Controls.Basic as C
 Rectangle {
     id: panel
     required property var graph
+    property var controls: graph
     signal closed()
     property real heightLimit: Infinity
     readonly property bool compact: heightLimit < 410
@@ -127,8 +128,8 @@ Rectangle {
                     objectName: "pulseToggle"
                     Accessible.name: qsTr("Pulse new links")
                     padding: 0
-                    checked: panel.graph.pulseLinks
-                    onToggled: panel.graph.pulseLinks = checked
+                    checked: panel.controls.pulseLinks
+                    onToggled: panel.controls.pulseLinks = checked
                     indicator: Rectangle {
                         implicitWidth: 38
                         implicitHeight: 22

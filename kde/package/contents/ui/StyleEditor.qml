@@ -12,6 +12,10 @@ Rectangle {
     readonly property color muted: "#a1b0c4"
     readonly property color tint: "#91ceff"
     property bool closable: true
+    property bool embedded: false
+    readonly property bool scrollable: closable || embedded
+    readonly property bool compact: embedded && height < 651
+    property bool naming: false
     property bool privatePreview: false
     signal closed()
     signal tuningForces()
@@ -25,7 +29,19 @@ Rectangle {
     property string colorProblem: ""
     property int noteCount: -1
     onSectionChanged: scroll.contentItem.contentY = 0
-    onConfirmChanged: if (confirm && closable) Qt.callLater(() => scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight))
+    onConfirmChanged: if (confirm && scrollable) Qt.callLater(embedded ? scrollToTop : scrollToEnd)
+    function scrollToTop() { scroll.contentItem.contentY = 0 }
+    function scrollToEnd() {
+        scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight)
+    }
+    function showSave() {
+        naming = true
+        Qt.callLater(() => {
+            scrollToTop()
+            nameField.forceActiveFocus()
+            nameField.selectAll()
+        })
+    }
     readonly property string lookName: look.name
     readonly property var personal: library.saved.find(p => p.name.toLowerCase() === nameField.text.trim().toLowerCase())
     readonly property var original: library.choices.find(p => p.name === look.name)
@@ -33,8 +49,9 @@ Rectangle {
     implicitWidth: 352
     implicitHeight: body.implicitHeight + 32
     radius: 16
-    color: "#fa101721"
+    color: embedded ? "transparent" : "#fa101721"
     border.color: "#384656"
+    border.width: embedded ? 0 : 1
     clip: true
     onLookChanged: confirm = ""
     onLookNameChanged: Qt.callLater(syncName)
@@ -64,25 +81,36 @@ Rectangle {
     }
     component Caption: Text {
         color: editor.muted
-        font.pixelSize: 12
+        font.pixelSize: editor.embedded ? 13 : 12
         textFormat: Text.PlainText
     }
     component Action: C.Button {
         id: button
         property bool primary: false
         property bool warning: false
+        property bool tab: false
         implicitHeight: 32
         implicitWidth: Math.max(32, label.implicitWidth+20)
         opacity: enabled ? 1 : 0.48
         hoverEnabled: true
         background: Rectangle {
-            color: button.primary ? editor.tint : button.hovered || button.activeFocus ? "#334357" : "#202d3e"
-            radius: 7
+            color: button.tab ? (button.hovered ? "#232e3e" : "transparent")
+                : button.primary ? (editor.embedded ? "#293e56" : editor.tint)
+                : button.hovered || button.activeFocus ? "#334357" : editor.embedded ? "#232b38" : "#202d3e"
+            radius: button.tab ? 0 : 7
             border.color: button.visualFocus ? editor.ink : "transparent"
+            Rectangle {
+                visible: button.tab
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: button.primary ? 2 : 1
+                color: button.primary ? editor.tint : "#323b4a"
+            }
         }
         contentItem: Caption {
             id: label
-            color: button.primary ? "#0a1b2d" : button.warning ? "#ffacac" : editor.ink
+            color: button.primary ? (editor.embedded ? editor.tint : "#0a1b2d")
+                : button.warning ? "#ffacac" : button.tab ? editor.muted : editor.ink
             font.weight: Font.Medium
             text: button.text
             horizontalAlignment: Text.AlignHCenter
@@ -99,7 +127,7 @@ Rectangle {
         leftPadding: 9
         background: Rectangle {
             radius: 7
-            color: "#0c121b"
+            color: editor.embedded ? "#141921" : "#0c121b"
             border.color: field.activeFocus ? editor.tint : "#344256"
         }
     }
@@ -115,7 +143,7 @@ Rectangle {
         property string unit: "%"
         Layout.fillWidth: true
         spacing: 8
-        Caption { text: range.title; Layout.preferredWidth: 82; color: editor.ink }
+        Caption { text: range.title; Layout.preferredWidth: editor.embedded ? 96 : 82; color: editor.ink }
         C.Slider {
             id: slider
             objectName: range.setting + "Slider"
@@ -152,7 +180,7 @@ Rectangle {
             }
         }
         Caption {
-            Layout.preferredWidth: 46
+            Layout.preferredWidth: editor.embedded ? 52 : 46
             horizontalAlignment: Text.AlignRight
             color: editor.tint
             text: range.amount + range.unit
@@ -168,22 +196,23 @@ Rectangle {
     C.ScrollView {
         id: scroll
         anchors.fill: parent
-        anchors.margins: 16
+        anchors.margins: editor.embedded && !editor.compact ? 20 : 16
         // Plasma already provides a scrolling page around this editor.
-        wheelEnabled: editor.closable
+        wheelEnabled: editor.scrollable
         contentWidth: availableWidth
         contentHeight: body.implicitHeight
         clip: true
         C.ScrollBar.horizontal.policy: C.ScrollBar.AlwaysOff
+        C.ScrollBar.vertical.policy: editor.embedded && contentHeight > availableHeight ? C.ScrollBar.AlwaysOn : C.ScrollBar.AsNeeded
         ColumnLayout {
             id: body
             width: scroll.availableWidth - (scroll.contentHeight > scroll.availableHeight ? 12 : 0)
-            spacing: 9
+            spacing: editor.compact ? 8 : editor.embedded ? 12 : 9
             RowLayout {
                 Layout.fillWidth: true
                 Caption {
                     Layout.fillWidth: true
-                    text: editor.look.name + (editor.modified ? "  ·  Edited" : "")
+                    text: editor.embedded ? qsTr("Presets") : editor.look.name + (editor.modified ? "  ·  Edited" : "")
                     font.pixelSize: 17
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
@@ -192,10 +221,25 @@ Rectangle {
                 Action {
                     objectName: "revertStyle"
                     text: qsTr("Revert")
-                    visible: editor.modified && !!editor.original
+                    visible: !editor.embedded && editor.modified && !!editor.original
                     onClicked: editor.pick(editor.original)
                 }
+                Action {
+                    objectName: "showSave"
+                    visible: editor.embedded
+                    text: editor.naming ? qsTr("Done") : qsTr("Save preset…")
+                    onClicked: {
+                        if (editor.naming) { editor.naming = false; editor.confirm = "" }
+                        else editor.showSave()
+                    }
+                }
                 Action { text: "×"; Accessible.name: qsTr("Close presets"); visible: editor.closable; onClicked: editor.closed() }
+            }
+            ColumnLayout {
+                id: saveSlot
+                visible: editor.embedded && (editor.naming || !!editor.library.error
+                         || !!editor.library.warning || !!editor.library.message)
+                Layout.fillWidth: true
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -209,13 +253,14 @@ Rectangle {
                         Accessible.name: modelData.name
                         Layout.fillWidth: true
                         Layout.preferredWidth: 90
-                        implicitHeight: 76
+                        implicitHeight: editor.embedded && !editor.compact ? 86 : 76
                         padding: 0
                         background: Rectangle {
                             color: tile.modelData.background
                             radius: 9
-                            border.width: 2
-                            border.color: tile.visualFocus || tile.modelData.name === editor.look.name ? editor.tint : "#344256"
+                            border.width: !editor.embedded || tile.modelData.name === editor.look.name ? 2 : 1
+                            border.color: tile.visualFocus || tile.modelData.name === editor.look.name
+                                ? editor.tint : tile.hovered ? "#667890" : "#344256"
                         }
                         contentItem: Item {
                             Canvas {
@@ -263,6 +308,7 @@ Rectangle {
                                 anchors.bottomMargin: 8
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: tile.modelData.name
+                                font.pixelSize: 12
                                 color: tile.modelData.name === "Fieldwork" ? "#302922" : editor.ink
                             }
                         }
@@ -311,8 +357,10 @@ Rectangle {
             }
             RowLayout {
                 Layout.fillWidth: true
+                spacing: editor.embedded ? 0 : 5
                 Action {
                     objectName: "toggleAppearance"
+                    tab: editor.embedded
                     Layout.fillWidth: true
                     primary: editor.editingAppearance
                     text: qsTr("Appearance")
@@ -320,6 +368,7 @@ Rectangle {
                 }
                 Action {
                     objectName: "toggleColors"
+                    tab: editor.embedded
                     Layout.fillWidth: true
                     primary: editor.editingColors
                     text: qsTr("Node colors")
@@ -327,6 +376,7 @@ Rectangle {
                 }
                 Action {
                     objectName: "toggleForces"
+                    tab: editor.embedded
                     visible: !editor.library.spatial
                     Layout.fillWidth: true
                     primary: editor.editingForces
@@ -342,8 +392,7 @@ Rectangle {
                 stats: editor.colorStats
                 noteCount: editor.noteCount
                 hideNames: editor.privatePreview || editor.look.labels === 0
-                onAdded: if (editor.closable) Qt.callLater(() =>
-                    scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight))
+                onAdded: if (editor.scrollable) Qt.callLater(editor.scrollToEnd)
             }
             Caption {
                 visible: editor.editingColors && !!editor.colorProblem
@@ -369,7 +418,7 @@ Rectangle {
                     Layout.fillWidth: true
                     Action {
                         objectName: "fitGraph"
-                        visible: editor.closable
+                        visible: editor.scrollable
                         text: qsTr("Fit graph")
                         onClicked: editor.fitRequested()
                     }
@@ -389,7 +438,7 @@ Rectangle {
                 visible: editor.editingAppearance
                 columns: 2
                 columnSpacing: 10
-                rowSpacing: 6
+                rowSpacing: editor.embedded ? 10 : 6
                 Layout.fillWidth: true
                 Repeater {
                     model: [{key:"background",title:qsTr("Background")},{key:"accent",title:qsTr("Accent")},{key:"node",title:qsTr("Nodes")},{key:"link",title:qsTr("Links")}]
@@ -432,6 +481,14 @@ Rectangle {
             Range { visible: editor.editingAppearance; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
             Range { visible: editor.editingAppearance; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
             Range { visible: editor.editingAppearance; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }
+            Rectangle { visible: editor.embedded && !editor.editingColors; Layout.fillWidth: true; height: 1; color: "#303846" }
+            Caption {
+                visible: editor.embedded && !editor.editingColors
+                text: qsTr("Motion")
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+                color: editor.ink
+            }
             RowLayout {
                 visible: !editor.editingColors
                 spacing: 5
@@ -454,58 +511,67 @@ Rectangle {
             }
             Range { visible: !editor.editingColors; setting:"speed"; title:qsTr("Speed"); minimum:10; maximum:300; step:5; enabled: !editor.library.spatial || editor.look.motion !== 2; opacity: enabled ? 1 : .5 }
             Range { visible: !editor.editingColors; setting:"fps"; title:qsTr("Frame cap"); minimum:1; maximum:60; unit:" fps" }
-            Rectangle { Layout.fillWidth: true; height: 1; color: "#324156" }
-            RowLayout {
+            ColumnLayout {
+                // Keep the naming controls next to Save preset in the sidebar.
+                // Plasma and the original preview retain the footer layout.
+                parent: editor.embedded ? saveSlot : body
                 Layout.fillWidth: true
-                Entry {
-                    id: nameField
+                spacing: 9
+                Rectangle { visible: !editor.embedded; Layout.fillWidth: true; height: 1; color: "#324156" }
+                RowLayout {
                     Layout.fillWidth: true
-                    objectName: "styleName"
-                    maximumLength: 48
-                    placeholderText: qsTr("Name this preset")
-                    selectByMouse: true
-                    onTextChanged: { editor.confirm = ""; editor.library.message = "" }
-                }
-                Action {
-                    objectName: "saveStyle"
-                    primary: true
-                    text: editor.personal ? qsTr("Update") : qsTr("Save")
-                    enabled: !editor.library.busy && !editor.library.warning && nameField.text.trim().length > 0
-                    onClicked: {
-                        if (editor.personal) editor.confirm="update"
-                        else editor.library.save(nameField.text,false)
+                    visible: !editor.embedded || editor.naming
+                    Entry {
+                        id: nameField
+                        Layout.fillWidth: true
+                        objectName: "styleName"
+                        maximumLength: 48
+                        placeholderText: qsTr("Name this preset")
+                        selectByMouse: true
+                        onTextChanged: { editor.confirm = ""; editor.library.message = "" }
+                    }
+                    Action {
+                        objectName: "saveStyle"
+                        primary: true
+                        text: editor.personal ? qsTr("Update") : qsTr("Save")
+                        enabled: !editor.library.busy && !editor.library.warning && nameField.text.trim().length > 0
+                        onClicked: {
+                            if (editor.personal) editor.confirm="update"
+                            else editor.library.save(nameField.text,false)
+                        }
+                    }
+                    Action {
+                        objectName: "deleteStyle"
+                        text: qsTr("Delete")
+                        visible: !!editor.personal
+                        warning: true
+                        onClicked: editor.confirm="delete"
                     }
                 }
-                Action {
-                    objectName: "deleteStyle"
-                    text: qsTr("Delete")
-                    visible: !!editor.personal
-                    warning: true
-                    onClicked: editor.confirm="delete"
-                }
-            }
-            RowLayout {
-                visible: editor.confirm !== ""
-                Layout.fillWidth: true
-                Caption { Layout.fillWidth: true; text: editor.confirm==="delete" ? qsTr("Delete preset?") : qsTr("Replace preset?") }
-                Action { objectName: "cancelAction"; text: qsTr("Cancel"); onClicked: editor.confirm="" }
-                Action {
-                    objectName: "confirmAction"
-                    text: qsTr("Confirm")
-                    warning: true
-                    enabled: !editor.library.busy
-                    onClicked: {
-                        if (editor.confirm==="delete") editor.library.remove(nameField.text.trim())
-                        else editor.library.save(nameField.text,true)
-                        editor.confirm=""
+                RowLayout {
+                    visible: editor.confirm !== ""
+                    Layout.fillWidth: true
+                    Caption { Layout.fillWidth: true; text: editor.confirm==="delete" ? qsTr("Delete preset?") : qsTr("Replace preset?") }
+                    Action { objectName: "cancelAction"; text: qsTr("Cancel"); onClicked: editor.confirm="" }
+                    Action {
+                        objectName: "confirmAction"
+                        text: qsTr("Confirm")
+                        warning: true
+                        enabled: !editor.library.busy
+                        onClicked: {
+                            if (editor.confirm==="delete") editor.library.remove(nameField.text.trim())
+                            else editor.library.save(nameField.text,true)
+                            editor.confirm=""
+                        }
                     }
                 }
-            }
-            Caption {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
-                text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                Caption {
+                    Layout.fillWidth: true
+                    visible: !editor.embedded || !!(editor.library.error || editor.library.warning || editor.library.message)
+                    wrapMode: Text.Wrap
+                    color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
+                    text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                }
             }
         }
     }

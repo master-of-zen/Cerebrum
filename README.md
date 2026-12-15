@@ -1,9 +1,10 @@
 # Cerebrum
 
-Cerebrum is a Rust project for a configurable live wallpaper that visualizes
-the connections in a local Obsidian vault. KDE Plasma 6 is the first target.
-The KDE prototype includes a standalone preview, a Plasma wallpaper package,
-and a Rust worker. It can display a 2D force-directed graph or a 3D constellation.
+Cerebrum turns a local Obsidian or Markdown vault into a live wallpaper for
+KDE Plasma 6. The desktop app shows a large, interactive 2D graph or 3D
+constellation beside a settings sidebar. A Rust worker reads the vault
+and computes the layout. Your notes stay on your computer and are opened
+read-only.
 
 The default **Obsidian** look fits the entire graph on a dark background.
 Thin gray links connect pale dots. Hubs grow with the number of links.
@@ -11,14 +12,102 @@ Zoom in to fade in titles, or hover over a note to see its title and neighbors.
 After the initial layout settles, **Galaxy** gently turns the outer notes
 around a quiet center. Choose **Settle** to leave an unchanged wallpaper idle.
 
-## Preview on Linux
+## Install the desktop app
 
-Build with stable Rust via rustup, a C++20 compiler, pkg-config, and Qt 6
-Core, Quick, QML and Shader Tools (including `qsb`, provided by
-`qt6-shadertools` on Arch Linux). The preview requires the Qt 6
-QML runtime, Quick Controls, Quick Dialogs and hardware-accelerated Qt Quick.
-Plasma integration needs Plasma 6, Kirigami and kpackagetool6.
+Choose one installation method. Both install the app, a desktop menu entry,
+the Plasma wallpaper and a five-note sample vault. Installing or opening
+Cerebrum leaves your current wallpaper and settings in place.
 
+### Per-user installer
+
+On a compatible x86-64 Plasma 6 system with Python 3, Qt Quick, Quick Controls,
+Quick Dialogs, Qt SVG and Kirigami, run the offline installer as your desktop
+user. The binaries are built on Arch Linux. Other distributions or older
+Qt versions may need a local build.
+
+```sh
+python3 ./Cerebrum-0.4.0-x86_64.pyz
+```
+
+To install from this checkout instead, run `./kde/install.sh` after installing
+the [build dependencies](#build-from-source). Either method installs the
+launcher under `~/.local/bin` and the app, icon and wallpaper under
+`$XDG_DATA_HOME` (normally `~/.local/share`). Run the installer again to
+upgrade. The first upgrade from a wallpaper-only installation backs up the
+old package under `$XDG_STATE_HOME/cerebrum/backups` (normally
+`~/.local/state/cerebrum/backups`). If the native renderer changed, restart
+Plasma Shell or sign out and back in after upgrading.
+
+### Arch Linux package
+
+For a system-wide installation managed by pacman, use the Arch package.
+A per-user wallpaper takes priority over a system-wide one, so remove any
+per-user installation first.
+
+```sh
+sudo pacman -U ./cerebrum-0.4.0-1-x86_64.pkg.tar.zst
+```
+
+## Set your wallpaper
+
+1. Open **Cerebrum** from the application menu. It reads the active Plasma
+   activity and selects a display already running Cerebrum when available.
+   A display using a different wallpaper starts with a sample graph.
+2. Use the display picker to choose a monitor. Change folders with the vault
+   menu or **Ctrl+O**, or drop a local folder onto the graph. Switch between
+   **2D** and **3D** and edit **Appearance**, **Node colors** and **Forces**
+   in the sidebar. Each display keeps its own draft while the app is open.
+   **Revert** restores the selected display's last loaded settings.
+3. Use **F11** for full screen, **Esc** to return, **L** to hide names in
+   the preview and **O** to inspect the graph. Pause, zoom, camera movement,
+   dragging and the eye button affect only the preview. Set **Max labels**
+   to zero to hide titles on the wallpaper. **Desktop hover** and **Pulse
+   new links** are saved separately from the visual preset.
+4. Click **Apply wallpaper** to update the selected display. To set every
+   connected display to the same vault and settings, use the arrow beside
+   Apply and confirm **Apply to all**. This also replaces their other drafts.
+   Both 2D and 3D styles are stored, along with the active view. The
+   wallpaper runs independently once you close the app.
+
+**Save preset…** (**Ctrl+S**) saves a reusable look without applying it.
+Closing the window discards unapplied drafts. The display menu can reload
+settings changed in Plasma or refresh the list after connecting a monitor.
+The app checks the vault, both styles and the target displays before writing,
+then reads each result back. If a display disappears during a multi-screen
+update, check the message and reload to see which displays were updated.
+Without an active Plasma session you can still preview and edit presets.
+
+```sh
+cerebrum                       # Open the current Cerebrum wallpaper
+cerebrum "$HOME/Notes"         # Preview a folder
+cerebrum --sample --no-labels  # Hide note and category names in this preview
+```
+
+If your shell does not include `~/.local/bin` on its search path, use
+`~/.local/bin/cerebrum` or the application menu.
+
+## Build from source
+
+Use stable Rust (rustup or the distribution toolchain), a C++20 compiler,
+pkg-config, Qt 6 Core, DBus, Concurrent, Quick, QML and Shader Tools
+(including `qsb`, provided by `qt6-shadertools` on Arch Linux). Rendering
+requires hardware-accelerated Qt Quick. Plasma integration needs Plasma 6
+and Kirigami. The install scripts use Python 3.
+
+```sh
+./kde/build.sh
+./target/kde/cerebrum --sample
+```
+
+Run `./kde/package.sh` on x86-64 Arch with base-devel and desktop-file-utils
+to build and check both installers. Find the binaries and `SHA256SUMS` in
+`target/packages/` and the generated PKGBUILD and source tarball in
+`target/packages/arch/`. Run `sha256sum -c SHA256SUMS` from the packages
+directory to check the binaries.
+
+## Standalone preview on Linux
+
+The original minimal preview is available separately for testing.
 Run from the project root. The first command uses the five-note sample.
 The others read the chosen local folder.
 
@@ -71,7 +160,7 @@ started, and up to four pairs of titles from the latest graph change.
 **Replay pulse** highlights all the links added in that change. **L** and
 `--no-labels` also hide titles in the panel. Switch off **Pulse new links**
 in the Observatory or in Plasma settings to disable the effect separately
-in each view. The preview switch lasts until you close it.
+in each view. In the standalone preview this switch lasts until you close it.
 
 Undoing a vault edit can bring back the earlier layout. Each worker remembers
 up to four recent graphs' positions in RAM, with a 2 MiB budget for coordinates.
@@ -81,7 +170,8 @@ or activity history.
 
 ## Visual presets
 
-Open **Presets** in the preview or the style panel in Plasma settings.
+Use the desktop sidebar, **Presets** in the standalone preview or the style
+panel in Plasma settings.
 Switching views keeps your edits for each one while the preview is open.
 
 | View | Default | Other looks |
@@ -111,11 +201,13 @@ Switching views keeps your edits for each one while the preview is open.
    **Settle** stops automatic motion, waking for edits and interaction.
 4. Choose **Node colors** to assign colors by folder, tag, property, link
    count or community. Leave it **Off** for the original appearance.
-5. Enter a new name and click **Save**. **Revert** discards edits to the
+5. In the app, click **Save preset…** to open the naming controls. Enter a
+   new name and click **Save**. The preset editor's **Revert** restores the
    selected look. To replace or remove a personal preset, choose **Update**
    or **Delete** and confirm. Built-in looks are protected.
 
-The preview starts with the defaults each time. Personal presets persist
+The standalone preview starts with the defaults each time. The desktop app
+starts with the applied settings. Personal presets persist
 in `$XDG_CONFIG_HOME/cerebrum/presets.json` (normally
 `~/.config/cerebrum/presets.json`). The library is shared with Plasma.
 It stores force settings, appearance, motion and color rules. Rules include
@@ -179,21 +271,10 @@ membership, `[status:null]`, `[status:active OR draft]`, and numeric comparisons
 arbitrary Obsidian operators are outside this subset. Each view supports up
 to 32 groups of 256 characters each.
 
-## Install locally on Plasma 6
+## Plasma settings
 
-Build and register the package for the current user. Its native plugin and
-Rust executable are built for the local system.
-
-```sh
-./kde/build.sh
-kpackagetool6 -t Plasma/Wallpaper -i "$PWD/target/kde/io.github.master_of_zen.cerebrum"
-```
-
-For an existing installation, build first and use `-u` in place of
-`-i`. Plasma loads the native renderer into the shell. Restart Plasma Shell
-or sign out and back in to load the upgrade.
-
-Choose **Cerebrum** in Desktop and Wallpaper settings. Browse to your vault
+You can also edit the wallpaper directly in Plasma. Choose **Cerebrum**
+in Desktop and Wallpaper settings. Browse to your vault
 or leave the folder empty for the bundled sample. Toggle **3D constellation**
 to select the view, choose or edit a style, and click **Apply**. In 2D,
 the graph fits the area Plasma leaves free of desktop panels. Each desktop
@@ -204,11 +285,14 @@ and zooming are preview-only. Existing saved looks keep their appearance.
 To turn on Galaxy without replacing your colors, select **Galaxy** under
 **2D style → Forces** and click **Apply**.
 
-To uninstall, first switch to another wallpaper, then run
+## Uninstall
 
-```sh
-kpackagetool6 -t Plasma/Wallpaper -r io.github.master_of_zen.cerebrum
-```
+First switch the affected displays to another wallpaper and close the app.
+For a per-user installation, run the installer with `--uninstall` or use
+`./kde/install.sh --uninstall` in the checkout. This keeps your presets and
+vaults. For an Arch package installed with pacman, use `sudo pacman -R cerebrum`.
+For the older wallpaper-only install made with kpackagetool6, use
+`kpackagetool6 -t Plasma/Wallpaper -r io.github.master_of_zen.cerebrum`.
 
 ## Try the scanner
 
@@ -305,6 +389,12 @@ colors. The Plasma settings editor requests counts and an optional legend
 from a separate worker only while editing active colors. It needs no layout
 or animation loop.
 
+The [desktop app](kde/app) shares the scene and style editor with Plasma.
+Only the desktop app issues wallpaper commands. It reads connected desktops
+using a fixed Plasma script and sends typed settings via D-Bus. A short-lived
+[Rust process](crates/cerebrum-worker/src/wallpaper.rs) validates each draft
+before Apply. Vault paths and group queries stay out of the script.
+
 The [Qt Quick bridge](kde/bridge.cpp) draws geometry and star sprites.
 The [2D renderer](kde/flat.h) batches links and dots together. Its shaders
 antialias circles and keep links one physical pixel wide on scaled screens.
@@ -328,8 +418,13 @@ cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 cargo +stable test --workspace --locked
 ```
 
-Run `./kde/test.sh` for Qt interaction, presets, coloring, settings, worker refresh,
+Run `./kde/test.sh` for Qt interaction, display drafts, Apply confirmation,
+presets, coloring, settings, worker refresh,
 pulse rendering, undo and Linux layout handoff checks. These additionally
 use Xvfb, xauth, Qt Test and Python 3. Tests that edit notes or presets
 use temporary directories.
 The refresh test intentionally inserts an invalid note to check recovery.
+
+After building, `python3 kde/test-install.py` stages the Arch filesystem and
+checks per-user install, upgrade and removal in an isolated temporary profile.
+The GUI suite uses simulated displays and leaves the desktop untouched.

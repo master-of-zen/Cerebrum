@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cerebrum
+GenericName=Live Graph Wallpaper
+Comment=Preview your Markdown vault and set a live graph as your desktop wallpaper
+Exec=cerebrum
+Icon=io.github.master_of_zen.cerebrum
+Terminal=false
+StartupNotify=true
+Categories=Qt;KDE;Graphics;
+Keywords=Wallpaper;Desktop;Obsidian;Graph;Markdown;Notes;Vault;
