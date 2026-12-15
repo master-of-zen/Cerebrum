@@ -38,7 +38,7 @@ def resources(build):
             relative = Path(PLUGIN)/f.relative_to(package)
             yield build/relative, relative
     native = Path(PLUGIN)/"contents/ui/native"
-    for name in ("cerebrum-worker", "libcerebrum.so", "graph.vert.qsb",
+    for name in ("cerebrum-worker", "libcerebrum.so", "cerebrum.qmltypes", "graph.vert.qsb",
                  "graph.frag.qsb", "stars.frag.qsb"):
         yield build/native/name, native/name
     sample = ROOT/"examples/vault"
@@ -46,6 +46,7 @@ def resources(build):
         yield f, native/"sample"/f.relative_to(sample)
     yield SOURCE/ENTRY, Path(ENTRY)
     yield ROOT/"LICENSE", Path("LICENSE")
+    yield ROOT/"kde/USAGE.md", Path("USAGE.md")
 
 
 def bundle(output):
@@ -111,6 +112,7 @@ def stage(src, data, binary, system):
     else:
         shutil.copy2(src/APP, app/APP)
         shutil.copy2(src/"LICENSE", app/"LICENSE")
+        shutil.copy2(src/"USAGE.md", app/"USAGE.md")
         (app/MARKER).write_text(PLUGIN+"\n")
         launcher.symlink_to(DATA/APP/APP)
         command = executable(BIN/APP)

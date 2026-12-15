@@ -40,7 +40,7 @@ QSGSimpleTextureNode *sky(QQuickWindow *window, QColor background,
 
 // Use the graph's tinted quads for every star, including user-defined colors.
 // The fragment shader draws the core and halo without per-color textures.
-void drawSprites(QSGNode *group, const QVector<Node> &nodes, QColor accent,
+void drawSprites(QSGNode *group, const QVector<GraphNode> &nodes, QColor accent,
                  QColor nodeColor, double scale, int focus, double strength,
                  bool grouped) {
   QVector<int> indices;

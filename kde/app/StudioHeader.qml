@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic as C
 import QtQuick.Dialogs
@@ -25,6 +26,7 @@ Rectangle {
         if (path === session.vault) preview.reload()
         else session.vault = path
         preview.paused = false
+        preview.forceActiveFocus()
     }
     component Drop: C.Popup {
         y: parent.height + 8
@@ -44,7 +46,7 @@ Rectangle {
         Layout.fillWidth: true
         Layout.margins: 4
         color: "#354050"
-        height: 1
+        implicitHeight: 1
     }
     RowLayout {
         anchors.fill: parent
@@ -58,6 +60,7 @@ Rectangle {
             Layout.preferredHeight: 36
         }
         Text {
+            visible: header.width >= 960
             text: qsTr("Cerebrum")
             font.pixelSize: 20
             font.weight: Font.DemiBold
@@ -65,21 +68,31 @@ Rectangle {
             font.letterSpacing: -.3
         }
         Rectangle {
-            width: 1; height: 26; color: "#313844"
+            visible: header.width >= 960
+            implicitWidth: 1; implicitHeight: 26; color: "#313844"
             Layout.leftMargin: header.compact ? 4 : 10
             Layout.rightMargin: 4
+        }
+        StudioButton {
+            objectName: "openFolder"
+            visible: !header.session.vault
+            glyph: "folder"
+            text: qsTr("Open folder…")
+            hint: qsTr("Open a local Markdown folder  ·  Ctrl+O")
+            bordered: true
+            onClicked: header.choose()
         }
         StudioButton {
             id: vault
             objectName: "vaultMenu"
             text: header.session.vault ? header.session.desktop.displayPath(header.session.vault) : qsTr("Sample vault")
-            hint: header.session.vault || qsTr("Choose a Markdown folder")
-            glyph: "folder"
+            hint: vaultMenu.visible ? "" : header.session.vault || qsTr("Choose a Markdown folder")
+            glyph: header.session.vault ? "folder" : "graph"
             caret: true
             bordered: true
             Layout.maximumWidth: Math.max(126, header.width * .26)
             Layout.minimumWidth: 108
-            Layout.preferredWidth: Math.max(168, implicitWidth)
+            Layout.preferredWidth: Math.max(146, implicitWidth)
             onClicked: vaultMenu.open()
             Drop {
                 id: vaultMenu
@@ -124,13 +137,13 @@ Rectangle {
             bordered: true
             text: header.compact && header.session.display
                   ? qsTr("Display %1").arg(header.session.index + 1) : header.session.label(header.session.display)
-            hint: header.session.display?.pixels ?? qsTr("Reconnect to Plasma")
+            hint: outputMenu.visible ? "" : header.session.display?.pixels ?? qsTr("Reconnect to Plasma")
             Layout.maximumWidth: header.compact ? 161 : 248
             onClicked: outputMenu.open()
             Drop {
                 id: outputMenu
                 objectName: "displayOptions"
-                width: 302
+                width: 344
                 x: target.width - width
                 contentItem: ColumnLayout {
                     spacing: 2
@@ -143,6 +156,7 @@ Rectangle {
                             selected: header.session.index === index
                             glyph: selected ? "check" : "monitor"
                             text: header.session.label(modelData) + (modelData.pixels ? "   " + modelData.pixels : "")
+                                + (header.session.changedAt(index) ? qsTr("  ·  Edited") : "")
                             onClicked: { outputMenu.close(); header.session.select(index) }
                         }
                     }
@@ -159,10 +173,11 @@ Rectangle {
             spacing: 4
             StudioButton {
                 objectName: "applyWallpaper"
-                text: header.session.applying ? qsTr("Applying…") : qsTr("Apply wallpaper")
+                text: header.session.applying ? qsTr("Applying…")
+                    : header.session.current ? qsTr("Applied") : qsTr("Apply wallpaper")
                 glyph: "check"
                 primary: true
-                enabled: header.canApply
+                enabled: header.canApply && !header.session.current
                 hint: qsTr("Apply to %1").arg(header.session.label(header.session.display))
                 onClicked: header.session.apply(false)
             }

@@ -19,13 +19,15 @@ use std::{
 enum Message {
     Frame(String),
     Change,
-    Loaded(Option<Refresh>),
+    Loaded(Result<Refresh, io::ErrorKind>),
     Exit,
 }
 
 struct Refresh {
     metadata: Vec<NoteMetadata>,
     layout: Option<Box<NewLayout>>,
+    unresolved: usize,
+    ambiguous: usize,
 }
 
 struct NewLayout {
@@ -71,10 +73,33 @@ struct Changes {
     revision: u32,
     added: Vec<usize>,
     removed_colors: Vec<Option<u32>>,
+    issue: Option<&'static str>,
+    sources: Vec<(usize, usize, usize)>,
+    report_changed: bool,
+}
+
+// Reuse the graph's note indices. Don't include paths, note text or the
+// contents of unresolved links in the report.
+fn sources(metadata: &[NoteMetadata]) -> Vec<(usize, usize, usize)> {
+    metadata
+        .iter()
+        .enumerate()
+        .filter(|(_, note)| note.unresolved > 0 || note.ambiguous > 0)
+        .map(|(i, note)| (i, note.unresolved, note.ambiguous))
+        .collect()
+}
+
+fn issue(kind: io::ErrorKind) -> &'static str {
+    match kind {
+        io::ErrorKind::InvalidData => "encoding",
+        io::ErrorKind::PermissionDenied => "permission",
+        io::ErrorKind::NotFound => "missing",
+        _ => "read",
+    }
 }
 
 struct Inputs {
-    _watcher: RecommendedWatcher,
+    watcher: RecommendedWatcher,
     events: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
 }
@@ -119,7 +144,7 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
         let _ = tx.send(Message::Exit);
     });
     Ok(Inputs {
-        _watcher: watcher,
+        watcher,
         events,
         rx,
     })
@@ -185,15 +210,21 @@ pub fn inspect(root: PathBuf) -> io::Result<()> {
 }
 
 pub fn run(root: PathBuf) -> io::Result<()> {
-    let inputs = inputs(&root)?;
-    let (graph, metadata) = load_indexed_vault(&root)?;
+    let mut inputs = inputs(&root)?;
+    let mut changes = Changes::default();
+    // A watchable folder can contain a temporarily unreadable note. Keep the
+    // watcher alive so fixing it also recovers an already applied wallpaper.
+    let (graph, metadata) = load_indexed_vault(&root).unwrap_or_else(|error| {
+        changes.issue = Some(issue(error.kind()));
+        Default::default()
+    });
+    changes.sources = sources(&metadata);
     let mut colors = Colors {
         metadata,
         ..Default::default()
     };
     let memory = Memory::default();
     let mut layout_id = session::key(&graph);
-    let mut changes = Changes::default();
     let mut scene = {
         let initial = memory.join(&root, layout_id, graph.notes.len());
         changes.shared = initial.is_some();
@@ -206,6 +237,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     let mut accumulator = 0f32;
     let mut loading = false;
     let mut dirty = false;
+    let mut retry = false;
     let mut animation: Option<(Transition, Instant)> = None;
     const DURATION: Duration = Duration::from_millis(900);
     let mut deadline = None;
@@ -213,6 +245,24 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     loop {
         match inputs.next(deadline) {
             Some(Message::Exit) => return Ok(()),
+            Some(Message::Frame(line)) if line == "rescan" => {
+                // A removed folder can lose its watch even after a drive is
+                // reconnected. Reattach it only to a real directory.
+                if changes.issue == Some("missing")
+                    && root.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+                {
+                    let _ = inputs.watcher.unwatch(&root);
+                    inputs
+                        .watcher
+                        .watch(&root, RecursiveMode::Recursive)
+                        .map_err(io::Error::other)?;
+                }
+                retry = true;
+                dirty = true;
+                if !loading {
+                    deadline = Some(Instant::now());
+                }
+            }
             Some(Message::Change) => {
                 dirty = true;
                 if !loading {
@@ -237,6 +287,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 thread::spawn(move || {
                     let next = match load_indexed_vault(root) {
                         Ok((graph, metadata)) => {
+                            let (unresolved, ambiguous) = (graph.unresolved, graph.ambiguous);
                             let layout = (graph.notes != previous.graph.notes
                                 || graph.links != previous.graph.links)
                                 .then(|| {
@@ -252,12 +303,14 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                                         recalled: saved.is_some(),
                                     })
                                 });
-                            Some(Refresh { metadata, layout })
+                            Ok(Refresh {
+                                metadata,
+                                layout,
+                                unresolved,
+                                ambiguous,
+                            })
                         }
-                        Err(_) => {
-                            eprintln!("Refresh failed. Keeping previous graph.");
-                            None
-                        }
+                        Err(error) => Err(error.kind()),
                     };
                     let _ = sender.send(Message::Loaded(next));
                 });
@@ -267,7 +320,28 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 if dirty {
                     deadline = Some(Instant::now() + Duration::from_millis(250));
                 }
-                let Some(refresh) = result else { continue };
+                // A manual retry always gets a result, even if the same
+                // problem persists. Ordinary identical saves remain quiet.
+                let requested = !dirty && std::mem::take(&mut retry);
+                let refresh = match result {
+                    Ok(refresh) => refresh,
+                    Err(kind) => {
+                        let reason = issue(kind);
+                        if requested || changes.issue != Some(reason) {
+                            changes.issue = Some(reason);
+                            changes.report_changed = true;
+                            out.write_all(&0u32.to_le_bytes())?;
+                            out.flush()?;
+                        }
+                        continue;
+                    }
+                };
+                let next_sources = sources(&refresh.metadata);
+                changes.report_changed |=
+                    changes.issue.take().is_some() || requested || changes.sources != next_sources;
+                changes.sources = next_sources;
+                scene.graph.unresolved = refresh.unresolved;
+                scene.graph.ambiguous = refresh.ambiguous;
                 let attributes_changed = colors.metadata != refresh.metadata;
                 colors.metadata = refresh.metadata;
                 let layout_changed = refresh.layout.is_some();
@@ -293,7 +367,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 if attributes_changed || layout_changed {
                     colors.update(&scene);
                 }
-                if layout_changed || colors.changed {
+                if layout_changed || colors.changed || changes.report_changed {
                     // Wake the host even if the camera has settled to idle.
                     out.write_all(&0u32.to_le_bytes())?;
                     out.flush()?;
@@ -423,6 +497,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 )?;
                 topology = false;
                 colors.changed = false;
+                changes.report_changed = false;
             }
         }
     }
@@ -442,6 +517,19 @@ fn send(
     paint: Option<&Paint>,
 ) -> io::Result<()> {
     let mut meta = Vec::new();
+    let mut packet = json!({});
+    if changes.report_changed
+        || (topology
+            && (changes.issue.is_some() || scene.graph.unresolved > 0 || scene.graph.ambiguous > 0))
+    {
+        packet["report"] = json!({
+            "unresolved":scene.graph.unresolved, "ambiguous":scene.graph.ambiguous,
+            "issue":changes.issue, "sources":changes.sources
+        });
+    }
+    if let Some(paint) = paint {
+        packet["paint"] = json!(paint);
+    }
     if topology {
         let nodes: Vec<_> = scene
             .graph
@@ -453,10 +541,8 @@ fn send(
                 json!([&file[..file.len() - 3], scene.radius(i), scene.degrees[i]])
             })
             .collect();
-        let mut packet = json!({"nodes":nodes,"links":scene.graph.links});
-        if let Some(paint) = paint {
-            packet["paint"] = json!(paint);
-        }
+        packet["nodes"] = json!(nodes);
+        packet["links"] = json!(scene.graph.links);
         if changes.shared {
             packet["sharedLayout"] = true.into();
         }
@@ -486,10 +572,10 @@ fn send(
                 packet["transition"]["removedColors"] = json!(changes.removed_colors);
             }
         }
+    }
+    // Counts, read errors and property-only edits need no new topology.
+    if topology || paint.is_some() || changes.report_changed {
         serde_json::to_writer(&mut meta, &packet)?;
-    } else if let Some(paint) = paint {
-        // A property-only edit leaves the topology, motion and pulse alone.
-        serde_json::to_writer(&mut meta, &json!({"paint":paint}))?;
     }
     let count = scene.positions.len() + tween.map_or(0, |(tr, _)| tr.removed.len());
     let flags = u32::from(spatial)

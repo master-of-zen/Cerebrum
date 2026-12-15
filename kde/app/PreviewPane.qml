@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as C
@@ -7,22 +8,30 @@ Rectangle {
     id: pane
     required property var session
     property alias graph: scene
+    property alias finder: finder
+    readonly property bool popupOpen: activity.visible || help.visible
     property bool expanded: false
     property bool legend: false
     readonly property bool privateSession: Qt.application.arguments.includes("--no-labels")
     property bool hiddenNames: false
     signal openFolder()
     signal showSection(string name)
-    readonly property bool narrow: width < 655
+    readonly property bool narrow: width < 620
+    readonly property int unmatched: scene.unresolvedCount + scene.ambiguousCount
+    readonly property bool hasGraph: scene.count > 0
+    readonly property bool recovery: !scene.loading && scene.status !== ""
     readonly property color textColor: scene.light ? "#202731" : "#e7ebf5"
     readonly property color muted: scene.light ? "#49586c" : "#aab4c6"
     color: scene.color
     clip: true
-    focus: true
     function zoomBy(factor) { scene.zoomAt(scene.width / 2, scene.height / 2, factor) }
     function toggleObservatory() {
         if (activity.opened) activity.close()
         else activity.open()
+    }
+    function toggleHelp() {
+        if (help.opened) help.close()
+        else help.open()
     }
     function view(space) {
         session.library.spatial = space
@@ -32,8 +41,15 @@ Rectangle {
         id: scene
         objectName: "preview"
         anchors.fill: parent
-        anchors.topMargin: spatial || pane.expanded ? 0 : Math.min(66, pane.height * .09)
-        anchors.bottomMargin: spatial || pane.expanded ? 0 : Math.min(78, pane.height * .1)
+        // Keep the fitted graph and its labels clear of both control strips.
+        // Only the star field extends under them.
+        anchors.topMargin: finder.visible ? finder.y + finder.height + 10
+            : pane.expanded ? 0 : heading.y + heading.height + 10
+        anchors.bottomMargin: pane.expanded ? 0 : pane.height - bar.y + 8
+        clip: !spatial
+        skySize: Qt.size(pane.width, pane.height)
+        skyOrigin: Qt.point(0, -y)
+        showStatus: false
         interactive: true
         allowDrag: true
         pulseLinks: pane.session.pulseLinks
@@ -42,11 +58,21 @@ Rectangle {
         showColorLegend: pane.legend
         hideLabels: pane.privateSession || pane.hiddenNames
         focus: true
-        TapHandler { onPressedChanged: if (pressed) scene.forceActiveFocus() }
+        TapHandler {
+            onPressedChanged: if (pressed) {
+                finder.close()
+                scene.forceActiveFocus()
+            }
+        }
         Keys.onSpacePressed: paused = !paused
         Keys.onPressed: event => {
+            if (event.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) {
+                event.accepted = false
+                return
+            }
             switch (event.key) {
             case Qt.Key_O: pane.toggleObservatory(); break
+            case Qt.Key_Question: case Qt.Key_H: pane.toggleHelp(); break
             case Qt.Key_M: pane.session.library.change("motion",(motion+1)%3); break
             case Qt.Key_L: if (!pane.privateSession) pane.hiddenNames = !pane.hiddenNames; break
             case Qt.Key_G: pane.showSection("colors"); break
@@ -63,36 +89,66 @@ Rectangle {
     }
     RowLayout {
         id: heading
-        visible: !pane.expanded
+        objectName: "previewHeading"
+        visible: !pane.expanded && !finder.visible
         anchors.top: parent.top
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.leftMargin: pane.narrow ? 16 : 26
         anchors.rightMargin: pane.narrow ? 16 : 24
-        anchors.topMargin: 18
-        spacing: 10
+        anchors.topMargin: pane.height < 480 ? 10 : 18
+        spacing: pane.narrow ? 7 : 10
         Rectangle {
-            width: 8; height: 8; radius: 4
+            implicitWidth: 8; implicitHeight: 8; radius: 4
             color: scene.status || scene.paused ? "#eeae65" : scene.light ? "#008661" : "#6ee2be"
         }
-        Text {
-            color: pane.textColor
-            text: scene.paused ? qsTr("Paused") : qsTr("Live preview")
-            font.pixelSize: 15
-            font.weight: Font.DemiBold
-        }
-        Rectangle { visible: !pane.narrow; width: 1; height: 15; color: pane.muted; opacity: .4; Layout.margins: 4 }
-        Text {
-            objectName: "counts"
-            visible: !pane.narrow
+        ColumnLayout {
+            spacing: 3
             Layout.fillWidth: true
-            elide: Text.ElideRight
-            color: pane.muted
-            font.pixelSize: 13
-            text: qsTr("%1 notes   ·   %2 links").arg(scene.count.toLocaleString(Qt.locale(),"f",0))
-                                                   .arg(scene.linkCount.toLocaleString(Qt.locale(),"f",0))
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: pane.narrow ? 8 : 13
+                Text {
+                    objectName: "previewState"
+                    color: pane.textColor
+                    text: scene.loading ? qsTr("Loading")
+                        : scene.failed ? (pane.hasGraph ? qsTr("Last good graph") : qsTr("Vault unavailable"))
+                        : !pane.hasGraph ? qsTr("Empty folder")
+                        : scene.paused ? qsTr("Paused") : qsTr("Live preview")
+                    font.pixelSize: pane.narrow ? 14 : 15
+                    font.weight: Font.DemiBold
+                }
+                Rectangle { visible: counts.visible; implicitWidth: 1; implicitHeight: 15; color: pane.muted; opacity: .4 }
+                Text {
+                    id: counts
+                    objectName: "counts"
+                    visible: pane.hasGraph
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    elide: Text.ElideRight
+                    color: pane.muted
+                    font.pixelSize: pane.narrow ? 12 : 13
+                    text: (scene.count === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(scene.count.toLocaleString(Qt.locale(),"f",0)))
+                        + "  ·  " + (scene.linkCount === 1 ? qsTr("1 link") : qsTr("%1 links").arg(scene.linkCount.toLocaleString(Qt.locale(),"f",0)))
+                }
+            }
+            Text {
+                objectName: "previewHint"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                visible: pane.hasGraph && !scene.failed && text !== ""
+                color: pane.muted
+                font.pixelSize: 12
+                text: scene.hideLabels && scene.style.labels > 0 ? qsTr("Names hidden in preview only")
+                    : pane.unmatched > 0 ? qsTr("Check missing links in Observatory")
+                    : !scene.linkCount ? qsTr("Link notes with [[Note name]]")
+                    : scene.labelLimit > 0 && scene.minimal && !scene.labelFade
+                        ? qsTr("Hover or zoom in to see titles")
+                    : ""
+            }
         }
-        Item { visible: pane.narrow; Layout.fillWidth: true }
+        Item { visible: !pane.hasGraph; Layout.fillWidth: true }
         Rectangle {
             color: "#e7141921"
             border.color: "#3a4454"
@@ -121,16 +177,105 @@ Rectangle {
             }
         }
     }
-    StudioButton {
+    NoteFinder {
+        id: finder
+        objectName: "noteFinder"
+        graph: scene
+        anchors.top: parent.top
+        anchors.topMargin: pane.height < 480 ? 10 : 18
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(650, pane.width - 32)
+    }
+    ColumnLayout {
+        objectName: "vaultStatus"
         anchors.centerIn: parent
-        anchors.verticalCenterOffset: 50
-        visible: scene.count === 0 && scene.status !== "" && pane.session.started && !pane.expanded
-        text: qsTr("Choose a different folder")
-        glyph: "folder"
-        onClicked: pane.openFolder()
+        width: Math.min(400, pane.width - 40)
+        spacing: 10
+        visible: !pane.hasGraph && (scene.loading || pane.recovery)
+        Glyph {
+            visible: !scene.loading
+            Layout.alignment: Qt.AlignHCenter
+            Layout.preferredWidth: 30
+            Layout.preferredHeight: 30
+            name: scene.failed ? "alert" : "folder"
+            ink: pane.muted
+        }
+        Text {
+            Layout.fillWidth: true
+            text: scene.failed ? qsTr("Check your vault folder") : scene.status
+            color: pane.textColor
+            font.pixelSize: 18
+            font.weight: Font.DemiBold
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+        }
+        Text {
+            objectName: "vaultAdvice"
+            visible: !scene.loading
+            Layout.fillWidth: true
+            text: scene.failed ? scene.status
+                : qsTr("Add a .md file to this folder or a subfolder. Hidden files and symbolic links are skipped.")
+            color: pane.muted
+            font.pixelSize: 14
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !scene.loading && !pane.expanded
+            Layout.alignment: Qt.AlignHCenter
+            Layout.topMargin: 6
+            spacing: 10
+            StudioButton {
+                objectName: "retryVault"
+                glyph: "reload"
+                text: scene.retrying ? qsTr("Checking…") : qsTr("Retry")
+                enabled: !scene.retrying
+                onClicked: scene.retry()
+            }
+            StudioButton {
+                objectName: "chooseAnother"
+                primary: true
+                text: qsTr("Choose folder…")
+                glyph: "folder"
+                onClicked: pane.openFolder()
+            }
+        }
+    }
+    Rectangle {
+        objectName: "staleWarning"
+        visible: pane.hasGraph && scene.failed && !pane.expanded
+        anchors.top: heading.bottom
+        anchors.topMargin: 12
+        anchors.horizontalCenter: parent.horizontalCenter
+        width: Math.min(540, pane.width - 32)
+        height: recoveryRow.implicitHeight + 20
+        radius: 9
+        color: "#382d28"
+        border.color: "#624433"
+        RowLayout {
+            id: recoveryRow
+            anchors.centerIn: parent
+            width: parent.width - 24
+            spacing: 10
+            Glyph { name: "alert"; ink: "#ffbb94" }
+            Text {
+                Layout.fillWidth: true
+                text: scene.status
+                color: "#ffdcc5"
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+            StudioButton {
+                objectName: "retryScan"
+                text: scene.retrying ? qsTr("Checking…") : qsTr("Retry")
+                enabled: !scene.retrying
+                implicitHeight: 32
+                onClicked: scene.retry()
+            }
+        }
     }
     component Dash: Rectangle {
-        width: 1; height: 21
+        implicitWidth: 1; implicitHeight: 21
         color: "#374253"
         Layout.leftMargin: 3
         Layout.rightMargin: 3
@@ -142,9 +287,10 @@ Rectangle {
     }
     Rectangle {
         id: bar
+        objectName: "previewToolbar"
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
-        anchors.bottomMargin: 21
+        anchors.bottomMargin: pane.height < 480 ? 12 : 21
         implicitWidth: controls.implicitWidth + 14
         implicitHeight: 48
         radius: 13
@@ -159,6 +305,7 @@ Rectangle {
             spacing: 3
             Tool {
                 objectName: "pause"
+                enabled: pane.hasGraph
                 glyph: scene.paused ? "play" : "pause"
                 hint: scene.paused ? qsTr("Resume preview  ·  Space") : qsTr("Pause preview  ·  Space")
                 onClicked: scene.paused = !scene.paused
@@ -166,12 +313,14 @@ Rectangle {
             Dash {}
             Tool {
                 objectName: "zoomOut"
+                enabled: pane.hasGraph && scene.zoom > (scene.spatial ? .45 : .25)
                 glyph: "minus"
                 hint: qsTr("Zoom out  ·  −")
                 onClicked: pane.zoomBy(1/1.5)
             }
             Tool {
                 objectName: "scale"
+                enabled: pane.hasGraph
                 text: Math.round(scene.zoom*100)+"%"
                 horizontalPadding: 2
                 Layout.preferredWidth: 54
@@ -180,17 +329,28 @@ Rectangle {
             }
             Tool {
                 objectName: "zoomIn"
+                enabled: pane.hasGraph && scene.zoom < (scene.spatial ? 4 : 16)
                 glyph: "plus"
                 hint: qsTr("Zoom in  ·  +")
                 onClicked: pane.zoomBy(1.5)
             }
             Tool {
                 objectName: "fitPreview"
+                enabled: pane.hasGraph
                 glyph: "fit"
                 hint: qsTr("Fit graph  ·  R")
                 onClicked: scene.resetCamera()
             }
             Dash {}
+            Tool {
+                objectName: "findNote"
+                visible: !pane.privateSession
+                enabled: finder.available
+                glyph: "find"
+                hint: qsTr("Find a note  ·  Ctrl+F")
+                selected: finder.visible
+                onClicked: finder.visible ? finder.close() : finder.open()
+            }
             Tool {
                 objectName: "hideNames"
                 visible: !pane.privateSession
@@ -202,9 +362,24 @@ Rectangle {
             Tool {
                 objectName: "observatory"
                 glyph: "pulse"
-                hint: qsTr("Observatory  ·  O")
+                hint: pane.unmatched ? qsTr("Check unmatched references  ·  O") : qsTr("Observatory  ·  O")
                 selected: activity.opened
                 onClicked: pane.toggleObservatory()
+                Rectangle {
+                    visible: pane.unmatched > 0
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 3
+                    width: 6; height: 6; radius: 3
+                    color: "#eeae65"
+                }
+            }
+            Tool {
+                objectName: "showHelp"
+                glyph: "help"
+                hint: qsTr("Controls and shortcuts  ·  F1")
+                selected: help.opened
+                onClicked: pane.toggleHelp()
             }
             Tool {
                 objectName: "expand"
@@ -242,6 +417,13 @@ Rectangle {
             heightLimit: bar.y - 26
             onClosed: activity.close()
         }
+        onClosed: scene.forceActiveFocus()
+    }
+    PreviewHelp {
+        id: help
+        objectName: "previewHelp"
+        anchors.centerIn: parent
+        privateSession: pane.privateSession
         onClosed: scene.forceActiveFocus()
     }
 }

@@ -4,11 +4,14 @@ import "Styles.js" as Styles
 
 WallpaperItem {
     id: wallpaper
+    // The host and the keys from main.xml are supplied dynamically by Plasma.
+    readonly property var host: parent
+    readonly property var settings: configuration
     // Plasma reports panel-free coordinates relative to this containment.
     // Small settings thumbnails can have a different size or no containment.
     readonly property rect workArea: {
-        const area = wallpaper.parent?.plasmoid?.availableScreenRect
-        if (!scene.spatial && area && area.width > 0 && area.height > 0
+        const area = wallpaper.host?.plasmoid?.availableScreenRect
+        if (area && area.width > 0 && area.height > 0
                 && area.x >= 0 && area.y >= 0 && area.x + area.width <= width
                 && area.y + area.height <= height)
             return area
@@ -25,9 +28,13 @@ WallpaperItem {
         y: wallpaper.workArea.y
         width: wallpaper.workArea.width
         height: wallpaper.workArea.height
-        vault: wallpaper.configuration.Vault
-        interactive: wallpaper.configuration.Hover
-        pulseLinks: wallpaper.configuration.PulseLinks
-        style: Styles.desktop(wallpaper.configuration, wallpaper.configuration.Spatial)
+        // Keep notes out from under panels while the sky still fills the screen.
+        clip: !spatial
+        skySize: Qt.size(wallpaper.width, wallpaper.height)
+        skyOrigin: Qt.point(-x, -y)
+        vault: wallpaper.settings.Vault
+        interactive: wallpaper.settings.Hover
+        pulseLinks: wallpaper.settings.PulseLinks
+        style: Styles.desktop(wallpaper.settings, wallpaper.settings.Spatial)
     }
 }

@@ -1,4 +1,4 @@
-//! Read only the note attributes used by graph color groups. The Markdown
+//! Read only the note attributes used by color groups and link counts. The Markdown
 //! parser already separates visible text from link destinations and code.
 use pulldown_cmark::{Event, Tag, TagEnd};
 use serde_json::Value;
@@ -8,6 +8,9 @@ use std::{collections::BTreeMap, ops::Range};
 pub struct NoteMetadata {
     pub(crate) tags: Vec<String>,
     pub(crate) properties: BTreeMap<String, Property>,
+    /// Counts for the source note. Never store the text of a missing link.
+    pub unresolved: usize,
+    pub ambiguous: usize,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -24,10 +27,18 @@ pub(crate) struct Reader {
 }
 
 impl Reader {
-    pub fn observe(&mut self, event: &Event<'_>, text: &str, range: Range<usize>) {
+    /// Track Obsidian comments across Markdown events, including links and
+    /// paragraph breaks. A links-only scan need not parse YAML or collect tags.
+    pub fn observe(
+        &mut self,
+        event: &Event<'_>,
+        text: &str,
+        range: Range<usize>,
+        indexed: bool,
+    ) -> bool {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => {
-                if range.start == 0 {
+                if indexed && range.start == 0 {
                     self.frontmatter(&text[range]);
                 }
                 self.excluded += 1;
@@ -48,7 +59,7 @@ impl Reader {
                         self.comment = !self.comment;
                         offset += 2;
                     }
-                    if !self.comment {
+                    if indexed && !self.comment {
                         for (pos, _) in part.match_indices('#') {
                             let begin = offset + pos;
                             if text[..begin].ends_with(|c: char| {
@@ -65,6 +76,7 @@ impl Reader {
             }
             _ => {}
         }
+        self.comment
     }
 
     fn frontmatter(&mut self, block: &str) {

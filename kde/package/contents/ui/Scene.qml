@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import "native" as Native
 
@@ -24,7 +25,8 @@ Rectangle {
     property real panX: 0
     property real panY: 0
     property bool holdScale: false
-    property real labelFade: minimal ? Math.max(0, Math.min(1, (zoom - 1.15) / 1.45)) : 1
+    property bool labelsAtFit: false
+    property real labelFade: minimal && !labelsAtFit ? Math.max(0, Math.min(1, (zoom - 1.15) / 1.45)) : 1
     Behavior on labelFade { NumberAnimation { duration: 160 } }
     property bool paused: false
     property bool pulseLinks: true
@@ -56,12 +58,17 @@ Rectangle {
     readonly property bool light: color.r*0.21+color.g*0.72+color.b*0.07 > 0.54
     property alias accent: graph.accent
     property alias skySize: graph.skySize
+    property alias skyOrigin: graph.skyOrigin
     property real nodeScale: 1
     property alias linkOpacity: graph.linkOpacity
     property alias labelLimit: graph.labelLimit
     property alias labelSize: graph.labelSize
     readonly property alias count: graph.count
     readonly property alias linkCount: graph.linkCount
+    readonly property alias isolatedCount: graph.isolatedCount
+    readonly property alias unresolvedCount: graph.unresolvedCount
+    readonly property alias ambiguousCount: graph.ambiguousCount
+    readonly property alias referenceSources: graph.referenceSources
     readonly property alias addedCount: graph.addedCount
     readonly property alias recentLinks: graph.recentLinks
     readonly property alias sharedLayout: graph.sharedLayout
@@ -70,7 +77,17 @@ Rectangle {
     readonly property alias pulsing: graph.pulsing
     function replayLinks() { graph.replayLinks() }
     readonly property alias selected: graph.selected
+    readonly property alias match: graph.match
+    onMatchChanged: {
+        if (match.count && (zoom !== 1 || holdScale || travel || panX || panY))
+            resetCamera()
+    }
+    function findNotes(text, step = 0) { graph.findNotes(text, step) }
     readonly property alias status: graph.status
+    readonly property alias loading: graph.loading
+    readonly property alias retrying: graph.retrying
+    readonly property alias failed: graph.failed
+    property bool showStatus: true
     readonly property alias settling: graph.transitioning
     property bool ready: false
     property double phase: 0
@@ -103,13 +120,16 @@ Rectangle {
         graph.start(vault)
         resetCamera(true)
     }
+    function retry() {
+        if (!graph.retryScan()) reload()
+    }
     Component.onCompleted: { ready = true; reload() }
     onVaultChanged: if (ready) reload()
     onWidthChanged: requestFrame()
     onHeightChanged: requestFrame()
     onVisibleChanged: requestFrame()
     onInteractiveChanged: requestFrame()
-    readonly property bool moving: !paused && !input.pressed && count > 0
+    readonly property bool moving: !paused && !match.count && !input.pressed && count > 0
                                    && (spatial ? motion !== 2 : count > 1 && (drift || galaxy))
     Timer {
         interval: Math.ceil(1000 / Math.min(60, Math.max(1,scene.fps)))
@@ -168,8 +188,12 @@ Rectangle {
     }
     Text {
         anchors.centerIn: parent
+        visible: scene.showStatus && scene.count === 0
+        width: Math.max(1, Math.min(scene.width - 30, 440))
+        wrapMode: Text.Wrap
+        horizontalAlignment: Text.AlignHCenter
         text: graph.status
-        color: "#a0afbf"
+        color: scene.light ? "#30353c" : "#bfccdb"
         font.pixelSize: 15
     }
     MouseArea {

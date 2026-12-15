@@ -10,7 +10,7 @@ C.ApplicationWindow {
     property bool useStartupVault: false
     property string startupVault: ""
     readonly property int sidebarWidth: Math.round(Math.min(408, Math.max(356, width * .30)))
-    title: qsTr("Cerebrum")
+    title: wallpaperSession.hasEdits() ? qsTr("Unapplied changes") : qsTr("Cerebrum")
     width: Math.min(1400, Math.max(minimumWidth, Screen.desktopAvailableWidth - 100))
     height: Math.min(914, Math.max(minimumHeight, Screen.desktopAvailableHeight - 100))
     minimumWidth: 852
@@ -18,19 +18,32 @@ C.ApplicationWindow {
     visible: true
     color: "#171c25"
     property bool wasMaximized: false
+    property bool discarding: false
+    readonly property bool shortcutsAvailable: !desktop.busy && !confirmBox.visible && !pane.popupOpen
+    onClosing: event => {
+        if (discarding) return
+        if (wallpaperSession.applying) {
+            event.accepted = false
+        } else if (wallpaperSession.hasEdits()) {
+            event.accepted = false
+            confirm("close")
+        }
+    }
     function confirm(action) {
         confirmBox.action = action
         confirmBox.open()
     }
     WallpaperSession {
-        id: session
+        id: wallpaperSession
         objectName: "session"
         desktop: app.desktop
         useStartupVault: app.useStartupVault
         startupVault: app.startupVault
         onSwitched: {
+            pane.finder.close()
             pane.graph.resetCamera(true)
             pane.graph.paused = false
+            pane.graph.forceActiveFocus()
             editor.confirm = ""
             editor.naming = false
         }
@@ -41,9 +54,9 @@ C.ApplicationWindow {
         }
     }
     header: StudioHeader {
-        id: top
+        id: studioHeader
         enabled: !app.desktop.busy
-        session: session
+        session: wallpaperSession
         preview: pane.graph
         visible: !pane.expanded
         onConfirmRequested: action => app.confirm(action)
@@ -54,7 +67,7 @@ C.ApplicationWindow {
         Rectangle {
             Layout.fillWidth: true
             implicitHeight: message.implicitHeight + 14
-            visible: session.problem !== ""
+            visible: wallpaperSession.problem !== ""
             color: "#33292a"
             RowLayout {
                 id: message
@@ -63,7 +76,7 @@ C.ApplicationWindow {
                 spacing: 12
                 Glyph { name: "alert"; ink: "#ffbb94" }
                 Text {
-                    text: session.problem
+                    text: wallpaperSession.problem
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     color: "#ffdcc5"
@@ -72,17 +85,18 @@ C.ApplicationWindow {
                 }
                 StudioButton {
                     objectName: "refresh"
+                    visible: !wallpaperSession.ready
                     text: qsTr("Reload desktop")
                     enabled: !app.desktop.busy
                     implicitHeight: 32
-                    onClicked: top.reload()
+                    onClicked: studioHeader.reload()
                 }
                 StudioButton {
                     glyph: "close"
                     quiet: true
                     implicitHeight: 32
                     hint: qsTr("Dismiss")
-                    onClicked: session.problem = ""
+                    onClicked: wallpaperSession.problem = ""
                 }
             }
         }
@@ -93,13 +107,13 @@ C.ApplicationWindow {
             PreviewPane {
                 id: pane
                 objectName: "previewPane"
-                session: session
+                session: wallpaperSession
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumWidth: 380
                 enabled: !app.desktop.busy
                 legend: editor.visible && editor.editingColors
-                onOpenFolder: top.choose()
+                onOpenFolder: studioHeader.choose()
                 onShowSection: name => {
                     if (expanded) expanded = false
                     editor.section = name
@@ -120,7 +134,7 @@ C.ApplicationWindow {
                     onDropped: event => {
                         const path = app.desktop.folder(event.urls[0])
                         if (path) {
-                            top.chooseVault(path)
+                            studioHeader.chooseVault(path)
                             event.accept(Qt.CopyAction)
                         }
                     }
@@ -147,7 +161,7 @@ C.ApplicationWindow {
                     Text { id: toast; color: "#9de6ca"; anchors.centerIn: parent; font.pixelSize: 14 }
                 }
             }
-            Rectangle { visible: !pane.expanded; width: 1; Layout.fillHeight: true; color: "#303746" }
+            Rectangle { visible: !pane.expanded; implicitWidth: 1; Layout.fillHeight: true; color: "#303746" }
             ColumnLayout {
                 objectName: "sidebar"
                 enabled: !app.desktop.busy
@@ -165,14 +179,15 @@ C.ApplicationWindow {
                     Layout.minimumHeight: 0
                     embedded: true
                     closable: false
-                    library: session.library
+                    library: wallpaperSession.library
                     privatePreview: pane.graph.hideLabels
+                    desktopHover: wallpaperSession.hover
                     noteCount: pane.graph.count
                     colorStats: pane.graph.colorStats
                     onTuningForces: pane.graph.holdScale = true
                     onFitRequested: pane.graph.resetCamera()
                 }
-                Rectangle { height: 1; Layout.fillWidth: true; color: "#303746" }
+                Rectangle { implicitHeight: 1; Layout.fillWidth: true; color: "#303746" }
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.leftMargin: 20
@@ -184,8 +199,8 @@ C.ApplicationWindow {
                         objectName: "desktopHover"
                         Layout.fillWidth: true
                         text: qsTr("Desktop hover")
-                        checked: session.hover
-                        onToggled: session.hover = checked
+                        checked: wallpaperSession.hover
+                        onToggled: wallpaperSession.hover = checked
                         C.ToolTip.visible: hovered
                         C.ToolTip.delay: 450
                         C.ToolTip.text: qsTr("Highlight neighbors on hover on the wallpaper.")
@@ -194,8 +209,8 @@ C.ApplicationWindow {
                         objectName: "linkPulses"
                         Layout.fillWidth: true
                         text: qsTr("Pulse new links")
-                        checked: session.pulseLinks
-                        onToggled: session.pulseLinks = checked
+                        checked: wallpaperSession.pulseLinks
+                        onToggled: wallpaperSession.pulseLinks = checked
                     }
                 }
             }
@@ -203,8 +218,12 @@ C.ApplicationWindow {
     }
     C.Popup {
         id: confirmBox
+        objectName: "confirmBox"
         property string action
         readonly property bool all: action === "all"
+        readonly property bool quitting: action === "close"
+        readonly property string editedDisplays: wallpaperSession.displays.filter((s, i) => wallpaperSession.changedAt(i))
+            .map(s => qsTr("Display %1").arg(s.screen + 1)).join(", ")
         modal: true
         focus: true
         anchors.centerIn: parent
@@ -215,7 +234,8 @@ C.ApplicationWindow {
             spacing: 16
             Text {
                 Layout.fillWidth: true
-                text: confirmBox.all ? qsTr("Apply to all displays?") : qsTr("Reload desktop settings?")
+                text: confirmBox.all ? qsTr("Apply to all displays?")
+                    : confirmBox.quitting ? qsTr("Discard unapplied changes?") : qsTr("Reload desktop settings?")
                 font.pixelSize: 19
                 font.weight: Font.DemiBold
                 color: "#edf2ff"
@@ -224,30 +244,60 @@ C.ApplicationWindow {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 text: confirmBox.all
-                    ? qsTr("Replace the wallpaper and any unsaved preview edits on all %1 connected displays with this vault and both styles.").arg(session.displays.length)
-                    : qsTr("This will discard unsaved changes in the preview for all displays. Your saved presets will stay in the library.")
+                    ? qsTr("Replace the wallpaper and any unsaved preview edits on all %1 connected displays with this vault and both styles.").arg(wallpaperSession.displays.length)
+                    : (confirmBox.quitting
+                        ? qsTr("Closing will discard your preview changes.")
+                        : qsTr("Reloading will discard your preview changes."))
+                        + (confirmBox.editedDisplays ? "\n" + confirmBox.editedDisplays : "")
+                        + "\n\n" + qsTr("Saved presets and applied wallpapers will stay in place.")
                 color: "#bfccde"
                 font.pixelSize: 14
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
-                StudioButton { objectName: "cancel"; text: qsTr("Cancel"); onClicked: confirmBox.close() }
+                StudioButton {
+                    id: cancelButton
+                    objectName: "cancel"
+                    text: confirmBox.quitting ? qsTr("Keep editing") : qsTr("Cancel")
+                    primary: confirmBox.quitting
+                    onClicked: confirmBox.close()
+                }
                 StudioButton {
                     objectName: "continueAction"
-                    text: confirmBox.all ? qsTr("Apply to all") : qsTr("Reload")
-                    primary: true
+                    text: confirmBox.all ? qsTr("Apply to all")
+                        : confirmBox.quitting ? qsTr("Discard and close") : qsTr("Reload")
+                    primary: !confirmBox.quitting
+                    enabled: !app.desktop.busy && (!confirmBox.all || studioHeader.canApply)
                     onClicked: {
                         confirmBox.close()
-                        if (confirmBox.all) session.apply(true)
-                        else session.refresh()
+                        if (confirmBox.all) wallpaperSession.apply(true)
+                        else if (confirmBox.quitting) {
+                            app.discarding = true
+                            app.close()
+                        }
+                        else wallpaperSession.refresh()
                     }
                 }
             }
         }
+        onOpened: cancelButton.forceActiveFocus()
     }
-    Shortcut { sequence: "F11"; onActivated: pane.expanded = !pane.expanded }
-    Shortcut { sequence: "Escape"; enabled: pane.expanded; onActivated: pane.expanded = false }
-    Shortcut { sequence: StandardKey.Open; enabled: !desktop.busy && !pane.expanded; onActivated: top.choose() }
-    Shortcut { sequence: StandardKey.Save; enabled: !desktop.busy && !pane.expanded; onActivated: editor.showSave() }
+    Shortcut { sequence: "F11"; enabled: app.shortcutsAvailable; onActivated: pane.expanded = !pane.expanded }
+    Shortcut { sequence: "F1"; enabled: !app.desktop.busy && !confirmBox.visible; onActivated: pane.toggleHelp() }
+    Shortcut {
+        sequence: "Escape"
+        enabled: (pane.expanded || pane.finder.visible) && !pane.popupOpen && !confirmBox.visible
+        onActivated: {
+            if (pane.finder.visible) pane.finder.close()
+            else pane.expanded = false
+        }
+    }
+    Shortcut {
+        sequence: StandardKey.Find
+        enabled: app.shortcutsAvailable && pane.finder.available
+        onActivated: pane.finder.open()
+    }
+    Shortcut { sequence: StandardKey.Open; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: studioHeader.choose() }
+    Shortcut { sequence: StandardKey.Save; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: editor.showSave() }
 }

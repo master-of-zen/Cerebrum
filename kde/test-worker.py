@@ -60,16 +60,36 @@ with tempfile.TemporaryDirectory() as folder:
             meta, points, mid = frame(True)
             assert not meta and start < mid <= 1001 and len(points) == 2
             _, positions = settled()
-            (root/"A.md").write_text("Plain text edit [[B]] [[Missing]]")
+            (root/"A.md").write_text("Plain text edit [[B]]")
             assert not select.select([worker.stdout], [], [], 0.55)[0]
             assert frame() == (None, positions, 0)
+            # A new unresolved reference changes the report without rebuilding
+            # positions, replaying the last pulse or sending the missing name.
+            (root/"A.md").write_text("[[B]] [[Missing private title]]")
+            assert read(4) == bytes(4)
+            report = {"unresolved": 1, "ambiguous": 0, "issue": None, "sources": [[0, 1, 0]]}
+            assert frame() == ({"report": report}, positions, 0)
+            # Identical totals can hide a different source note.
+            (root/"A.md").write_text("[[B]]")
+            (root/"B.md").write_text("[[Missing private title]]")
+            assert read(4) == bytes(4)
+            assert frame() == ({"report": dict(report, sources=[[1, 1, 0]])}, positions, 0)
+            (root/"B.md").write_text("")
+            (root/"A.md").write_text("[[B]] [[Missing private title]]")
+            assert read(4) == bytes(4)
+            assert frame() == ({"report": report}, positions, 0)
             (root/"A.md").write_bytes(b"\xff")
-            assert not select.select([worker.stdout], [], [], 0.65)[0]
+            assert read(4) == bytes(4)
+            assert frame() == ({"report": dict(report, issue="encoding")}, positions, 0)
             assert frame() == (None, positions, 0)
+            (root/"A.md").write_text("[[B]] [[Missing private title]]")
+            assert read(4) == bytes(4)
+            assert frame() == ({"report": report}, positions, 0)
             (root/"A.md").unlink()
             assert read(4) == bytes(4)
             meta, points, phase = frame()
             assert not meta["links"] and len(points) == 2 and phase
+            assert meta["report"] == dict(report, unresolved=0, sources=[])
             assert meta["transition"]["removedLinks"] == [[1, 0]]
             assert len(meta["transition"]["removed"]) == 1
             # Two more changes during the fade must yield the latest graph.

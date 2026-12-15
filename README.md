@@ -19,11 +19,12 @@ built on Arch Linux.
 ## Set your wallpaper
 
 1. Open **Cerebrum** from the application menu and select a display.
-2. Press **Ctrl+O** to choose a folder, or select **Use sample vault**
-   from the vault menu.
+2. Click **Open folder…** on the sample screen, press **Ctrl+O**, or drop
+   a local Markdown folder onto the preview. You can also keep the sample.
 3. Pick **2D** or **3D** and click **Apply wallpaper**.
 
-The wallpaper keeps running after you close the app.
+The wallpaper keeps running after you close the app. Press **F1** for
+controls or see the [guide to labels, presets and troubleshooting](kde/USAGE.md).
 
 ## Build from source
 
@@ -31,4 +32,8 @@ Requires stable Rust, a C++20 compiler, pkg-config, Python 3, Kirigami,
 and Qt 6 (Core, D-Bus, Concurrent, Quick, QML, SVG and Shader Tools with `qsb`).
 
 - `./kde/preview.sh` opens the [sample vault](examples/vault) without installing.
+- `./kde/build.sh && ./target/kde/cerebrum --sample` opens the desktop app
+  without installing. Applying requires an installed wallpaper.
 - `./kde/install.sh` builds and installs Cerebrum for the current user.
+- `./kde/test.sh` checks the QML with `qmllint` and runs the UI, worker and
+  session tests. It also requires Qt Quick Test and `xvfb-run`.

@@ -186,8 +186,11 @@ QVariantList describe(const QVariantList &screens) {
   for (const auto &item : screens) {
     auto s = item.toMap();
     const auto origin = QPoint(s["x"].toInt(), s["y"].toInt());
+    const QSize size(s["width"].toInt(), s["height"].toInt());
+    s["pixels"] =
+        QStringLiteral("%1 × %2").arg(size.width()).arg(size.height());
     for (const auto *output : QGuiApplication::screens()) {
-      if (output->geometry().topLeft() != origin)
+      if (output->geometry() != QRect(origin, size))
         continue;
       s["connector"] = output->name();
       s["pixels"] = QStringLiteral("%1 × %2")
@@ -233,6 +236,7 @@ void Desktop::refresh() {
     return;
   pending = true;
   emit busyChanged();
+  emit installationChanged();
   watcher.setFuture(QtConcurrent::run(readScreens));
 }
 

@@ -15,7 +15,7 @@ struct DesktopResult {
 class Desktop : public QObject {
   Q_OBJECT
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-  Q_PROPERTY(bool installed READ installed CONSTANT)
+  Q_PROPERTY(bool installed READ installed NOTIFY installationChanged)
 public:
   explicit Desktop(const QString &appDir);
   bool busy() const { return pending; }
@@ -29,6 +29,7 @@ public:
 
 signals:
   void busyChanged();
+  void installationChanged();
   void finished(QVariantList screens, QString problem, int applied);
   void outputsChanged();
 

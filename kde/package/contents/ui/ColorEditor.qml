@@ -275,7 +275,7 @@ ColumnLayout {
                     required property var modelData
                     Layout.fillWidth: true
                     spacing: 8
-                    Rectangle { width: 9; height: 9; radius: 5; color: entry.modelData.color }
+                    Rectangle { implicitWidth: 9; implicitHeight: 9; radius: 5; color: entry.modelData.color }
                     Label {
                         Layout.fillWidth: true
                         Layout.preferredWidth: 112
@@ -288,7 +288,7 @@ ColumnLayout {
                     }
                     Rectangle {
                         Layout.preferredWidth: 90
-                        height: 3
+                        implicitHeight: 3
                         color: "#2c394c"
                         radius: 2
                         Rectangle {
@@ -397,17 +397,13 @@ ColumnLayout {
                         implicitWidth: 29; implicitHeight: 24
                         onClicked: root.changeRow(row.index,{enabled:!selected})
                     }
-                    Field {
+                    HexField {
                         objectName: "groupHex" + row.index
                         Accessible.name: qsTr("Group %1 hex color").arg(row.index + 1)
                         Layout.preferredWidth: 83
                         implicitHeight: 26
-                        maximumLength: 7
-                        text: row.rule?.color ?? ""
-                        onEditingFinished: {
-                            if (/^#?[0-9a-fA-F]{6}$/.test(text)) root.changeRow(row.index,{color:"#"+text.slice(-6).toLowerCase()})
-                            text = Qt.binding(() => row.rule?.color ?? "")
-                        }
+                        hex: row.rule?.color ?? ""
+                        onCommitted: color => root.changeRow(row.index,{color:color})
                     }
                     Label {
                         Layout.fillWidth: true
@@ -433,7 +429,7 @@ ColumnLayout {
                     }
                 }
                 Hint {
-                    visible: row.problem !== "" && !!row.rule?.query
+                    visible: row.problem !== "" && row.rule?.enabled && !!row.rule?.query.trim()
                     color: "#ffb29b"
                     text: row.problem
                 }

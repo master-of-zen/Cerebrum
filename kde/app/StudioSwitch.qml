@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls.Basic as C
-import QtQuick.Layouts
 
 C.Switch {
     id: control

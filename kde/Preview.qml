@@ -1,10 +1,13 @@
+pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic as C
 import QtQuick.Window
 import "io.github.master_of_zen.cerebrum/contents/ui"
 
 Window {
     id: preview
-    title: "Cerebrum  ·  " + scene.count + " notes  ·  G for colors  ·  O for observatory  ·  P for presets  ·  H for controls"
+    title: "Cerebrum  ·  " + (scene.count === 1 ? qsTr("1 note") : qsTr("%1 notes").arg(scene.count))
+           + "  ·  G for colors  ·  O for observatory  ·  P for presets  ·  H for controls"
     visible: true
     width: 1200
     height: 740
@@ -17,21 +20,21 @@ Window {
     property bool controlsPinned: false
     function togglePanel(name = "") {
         panel = name === panel ? "" : name
-        if (panel === "presets") library.refresh()
+        if (panel === "presets") styles.refresh()
         scene.forceActiveFocus()
     }
     property int lastFlatLabels: 14
     property int lastSpaceLabels: 7
     function toggleLabels() {
         if (Qt.application.arguments.includes("--no-labels")) return
-        if (library.current.labels > 0) {
-            if (library.spatial) lastSpaceLabels = library.current.labels
-            else lastFlatLabels = library.current.labels
-            library.change("labels",0)
-        } else library.change("labels",library.spatial ? lastSpaceLabels : lastFlatLabels)
+        if (styles.current.labels > 0) {
+            if (styles.spatial) lastSpaceLabels = styles.current.labels
+            else lastFlatLabels = styles.current.labels
+            styles.change("labels",0)
+        } else styles.change("labels",styles.spatial ? lastSpaceLabels : lastFlatLabels)
     }
     StyleLibrary {
-        id: library
+        id: styles
         spatial: Qt.application.arguments.includes("--3d") || Qt.application.arguments.includes("--glide") || Qt.application.arguments.includes("--still")
         Component.onCompleted: {
             if(Qt.application.arguments.includes("--glide")) change("motion",1)
@@ -40,17 +43,20 @@ Window {
     }
     StyledScene {
         id: scene
+        objectName: "standaloneScene"
         anchors.fill: parent
         // Keep the fitted graph clear of either side panel.
         property real editing: preview.panelOpen ? 1 : 0
         Behavior on editing { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
         anchors.rightMargin: Math.round(editing * ((observatory.visible ? observatory.width : editor.width) + 32))
-        anchors.bottomMargin: toolbar.visible ? Math.round(editing * 72) : 0
+        // Leave room for the controls even when no side panel is open.
+        // The auto-hide animation should never move the note under the pointer.
+        anchors.bottomMargin: toolbar.visible ? 72 : 0
         clip: !spatial
         skySize: Qt.size(preview.width, preview.height)
         interactive: true
         allowDrag: true
-        style: library.current
+        style: styles.current
         showColorLegend: editor.visible && editor.editingColors
         hideLabels: Qt.application.arguments.includes("--no-labels")
         vault: preview.vault
@@ -78,15 +84,35 @@ Window {
             case Qt.Key_R: resetCamera(); break
             case Qt.Key_Plus: case Qt.Key_Equal: zoomAt(width/2,height/2,1.5); break
             case Qt.Key_Minus: zoomAt(width/2,height/2,1/1.5); break
-            case Qt.Key_2: library.spatial = false; break
-            case Qt.Key_3: library.spatial = true; break
-            case Qt.Key_M: library.change("motion",(motion+1)%3); break
+            case Qt.Key_2: styles.spatial = false; break
+            case Qt.Key_3: styles.spatial = true; break
+            case Qt.Key_M: styles.change("motion",(motion+1)%3); break
             }
         }
     }
+    Rectangle {
+        visible: scene.failed && scene.count > 0
+        x: 12
+        y: 12
+        width: Math.min(500, scene.width - 24)
+        height: warning.implicitHeight + 22
+        color: "#ef382d28"
+        border.color: "#624433"
+        radius: 9
+        Text {
+            id: warning
+            width: parent.width - 24
+            anchors.centerIn: parent
+            font.pixelSize: 13
+            color: "#ffdcc5"
+            wrapMode: Text.Wrap
+            text: qsTr("Showing the last good graph. %1 Press Ctrl+R to retry.").arg(scene.status)
+        }
+    }
+    Shortcut { sequence: "Ctrl+R"; onActivated: scene.retry() }
     StyleEditor {
         id: editor
-        library: library
+        library: styles
         colorStats: scene.colorStats
         noteCount: scene.count
         privatePreview: scene.hideLabels
@@ -125,6 +151,7 @@ Window {
     }
     Rectangle {
         id: toolbar
+        objectName: "standaloneToolbar"
         readonly property var actions: [
             "2D", "3D", scene.spatial ? "Slow orbit" : "Slow drift",
             scene.spatial ? "Glide" : "Galaxy", scene.spatial ? "Still" : "Settle",
@@ -150,6 +177,7 @@ Window {
             Repeater {
                 model: toolbar.actions.length
                 Rectangle {
+                    id: tool
                     required property int index
                     readonly property string actionName: toolbar.actions[index]
                     objectName: "toolbar" + actionName
@@ -159,6 +187,9 @@ Window {
                         : index === 5 ? scene.labelLimit > 0
                         : index === 8 ? preview.panel === "presets" : index === 9 && preview.panel === "observatory"
                     color: active ? "#23415e" : mouse.containsMouse ? "#2e3848" : "transparent"
+                    C.ToolTip.visible: index === 5 && mouse.containsMouse && scene.labelLimit > 0 && scene.minimal && !scene.labelsAtFit
+                    C.ToolTip.delay: 400
+                    C.ToolTip.text: qsTr("Hover or zoom to see titles. To keep them visible, choose Always in Presets.")
                     height: 32
                     width: caption.implicitWidth + 20
                     radius: 8
@@ -168,7 +199,7 @@ Window {
                         anchors.centerIn: parent
                         font.pixelSize: 12
                         font.weight: Font.Medium
-                        color: active ? "#b5ddff" : "#c4cdd9"
+                        color: tool.active ? "#b5ddff" : "#c4cdd9"
                     }
                     MouseArea {
                         id: mouse
@@ -176,12 +207,12 @@ Window {
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (index < 2) library.spatial = index === 1
-                            else if (index < 5) { library.change("motion",index - 2); scene.paused = false }
-                            else if (index === 5) preview.toggleLabels()
-                            else if (index === 6) scene.paused = !scene.paused
-                            else if(index===7) scene.resetCamera()
-                            else preview.togglePanel(index === 8 ? "presets" : "observatory")
+                            if (tool.index < 2) styles.spatial = tool.index === 1
+                            else if (tool.index < 5) { styles.change("motion",tool.index - 2); scene.paused = false }
+                            else if (tool.index === 5) preview.toggleLabels()
+                            else if (tool.index === 6) scene.paused = !scene.paused
+                            else if (tool.index === 7) scene.resetCamera()
+                            else preview.togglePanel(tool.index === 8 ? "presets" : "observatory")
                         }
                     }
                 }

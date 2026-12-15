@@ -53,6 +53,7 @@ impl Index {
         };
         let wiki = matches!(link_type, LinkType::WikiLink { .. });
         let raw = dest_url.split('#').next()?.trim();
+        let raw = if wiki { raw } else { raw.split('?').next()? };
         if raw.starts_with("//") || raw.contains(':') {
             return None;
         }
@@ -106,7 +107,9 @@ impl Index {
             return if rooted || wiki {
                 exact
             } else {
-                exact.or_else(local)
+                // Markdown destinations are relative to the linking document.
+                // Keep the vault-root fallback for exported Obsidian links.
+                local().or(exact)
             }
             .unwrap_or(Target::Missing);
         }

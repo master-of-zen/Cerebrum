@@ -22,5 +22,6 @@ package() {
     cd "$srcdir/$pkgname-$pkgver"
     python3 kde/packaging/install.py --pkgdir "$pkgdir"
     install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+    install -Dm644 kde/USAGE.md "$pkgdir/usr/share/doc/$pkgname/kde/USAGE.md"
     install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

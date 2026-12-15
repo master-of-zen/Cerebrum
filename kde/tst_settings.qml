@@ -1,7 +1,6 @@
 import QtQuick
 import QtTest
 import "io.github.master_of_zen.cerebrum/contents/ui/Styles.js" as Styles
-import "io.github.master_of_zen.cerebrum/contents/ui"
 
 Item {
     width: 720
@@ -58,7 +57,7 @@ Item {
         function test_settings() {
             let component = Qt.createComponent("io.github.master_of_zen.cerebrum/contents/ui/config.qml")
             compare(component.status, Component.Ready, component.errorString())
-            let config = component.createObject(parent, {cfg_Vault:"~/Notes", cfg_Drift:true, cfg_Spatial:true, cfg_Motion:1, cfg_Fps: 20, cfg_Labels:14, cfg_NodeSize:100, cfg_LinkOpacity:23, cfg_Accent:"#89caff", cfg_Background:"#181b21"})
+            const config = createTemporaryObject(component, parent, {cfg_Vault:"~/Notes", cfg_Drift:true, cfg_Spatial:true, cfg_Motion:1, cfg_Fps: 20, cfg_Labels:14, cfg_NodeSize:100, cfg_LinkOpacity:23, cfg_Accent:"#89caff", cfg_Background:"#181b21"})
             verify(config !== null)
             const library = findChild(config, "library")
             tryCompare(library,"busy",false)
@@ -90,7 +89,6 @@ Item {
             verify(!config.cfg_PulseLinks)
             verify(!("pulseLinks" in JSON.parse(config.cfg_FlatStyle)))
             compare(config.cfg_Vault,"~/Notes")
-            config.destroy()
         }
     }
 }

@@ -28,7 +28,7 @@ pub fn load_vault(root: impl AsRef<Path>) -> io::Result<Graph> {
     read_vault(root.as_ref(), false).map(|(graph, _)| graph)
 }
 
-/// Collect color inputs in the same pass as links. This separate, note-ordered
+/// Collect color inputs and reference counts in the same pass as links. This note-ordered
 /// index stays in the worker, outside layout snapshots and the rendering API.
 pub fn load_indexed_vault(root: impl AsRef<Path>) -> io::Result<(Graph, Vec<NoteMetadata>)> {
     read_vault(root.as_ref(), true)
@@ -83,9 +83,11 @@ fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata
             })?;
         let text = buffer.strip_prefix('\u{feff}').unwrap_or(&buffer);
         let mut note = metadata::Reader::default();
+        let before = (graph.unresolved, graph.ambiguous);
+        let read_comments = indexed || text.contains("%%");
         for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-            if indexed {
-                note.observe(&event, text, range);
+            if read_comments && note.observe(&event, text, range, indexed) {
+                continue;
             }
             let Some(result) = index.target(name, &event) else {
                 continue;
@@ -100,7 +102,10 @@ fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata
             }
         }
         if indexed {
-            metadata.push(note.finish());
+            let mut record = note.finish();
+            record.unresolved = graph.unresolved - before.0;
+            record.ambiguous = graph.ambiguous - before.1;
+            metadata.push(record);
         }
     }
     graph.links.sort_unstable();

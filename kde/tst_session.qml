@@ -12,8 +12,10 @@ Item {
         anchors.fill: parent
         anchors.rightMargin: panel.width
         style: library.current
-        vault: decodeURIComponent(StandardPaths.writableLocation(StandardPaths.GenericConfigLocation)
-                                  .toString().replace(/^file:\/\//, "")) + "/session-vault"
+        readonly property string configDir: decodeURIComponent(
+            StandardPaths.writableLocation(StandardPaths.GenericConfigLocation)
+            .toString().replace(/^file:\/\//, ""))
+        vault: configDir + "/session-vault"
     }
     Observatory {
         id: panel
@@ -25,7 +27,7 @@ Item {
         when: windowShown
         function checkReplay(button) {
             tryVerify(() => button.visible && button.enabled)
-            wait(120)
+            tryCompare(scene, "settling", false)
             const quiet = grabImage(scene)
             mouseClick(button)
             tryCompare(scene, "pulsing", true)
@@ -33,8 +35,9 @@ Item {
             wait(750)
             verify(!quiet.equals(grabImage(scene)), "The pulse must change the graph itself")
             tryCompare(scene, "pulsing", false, 3500)
-            wait(120)
-            verify(quiet.equals(grabImage(scene)), "No lingering highlight or motion")
+            // The final redraw is queued after pulsing changes to false.
+            tryVerify(() => quiet.equals(grabImage(scene)), 1000,
+                      "No lingering highlight or motion in " + (scene.spatial ? "3D" : "2D"))
         }
 
         function test_activity() {
@@ -43,6 +46,7 @@ Item {
             library.change("motion",2)
             tryCompare(scene, "count", 5)
             tryCompare(scene, "settling", false)
+            tryCompare(scene, "labelFade", 0)
             compare(scene.linkCount, 3)
             verify(!scene.hasChanges && !scene.pulsing)
             const replay = findChild(panel, "replayPulse")
@@ -74,7 +78,9 @@ Item {
             compare(scene.zoom, 1)
             scene.zoomAt(40, 60, 1.2)
             tryCompare(scene, "moving", false)
-            wait(250)
+            // Switching from the minimal view fades in the 3D labels. Capture
+            // the replay baseline only once that animation has finished.
+            tryCompare(scene, "labelFade", 1)
             verify(!scene.pulsing)
             compare(scene.addedCount, 2)
             checkReplay(replay)
@@ -101,8 +107,78 @@ Item {
             compare(scene.addedCount, 0)
             compare(scene.linkCount, 3)
             tryCompare(scene, "settling", false)
-            wait(120)
+            tryCompare(scene, "labelFade", 0)
             verify(original.equals(grabImage(scene)), "Undo restores the original layout")
+        }
+
+        function test_recoveryAndSearch() {
+            library.spatial = false
+            library.change("motion", 2)
+            scene.vault = scene.configDir + "/recovery-vault"
+            tryCompare(scene, "count", 5)
+            tryCompare(scene, "labelFade", 0)
+            scene.findNotes("b")
+            compare(scene.match.title, "B")
+            compare(scene.match.number, 1)
+            console.info("SESSION_INSERT")
+            tryCompare(scene, "count", 6)
+            compare(scene.unresolvedCount, 1)
+            compare(scene.referenceSources, [{title:"AB", unresolved:1, ambiguous:0}])
+            tryVerify(() => findChild(panel, "sourceTitle")?.text === "AB")
+            compare(scene.match.title, "B")
+            compare(scene.match.number, 2)
+            console.info("SESSION_REMOVE")
+            tryCompare(scene, "count", 5)
+            compare(scene.match.count, 1)
+            compare(scene.match.title, "AB")
+            compare(scene.unresolvedCount, 2)
+            compare(panel.sources.length, 2)
+            scene.hideLabels = true
+            compare(panel.sources.length, 0)
+            compare(scene.unresolvedCount, 2)
+            scene.hideLabels = false
+            compare(panel.sources.length, 2)
+            tryCompare(scene, "settling", false)
+            scene.findNotes("")
+            const before = grabImage(scene)
+            console.info("SESSION_BAD_NOTE")
+            tryCompare(scene, "failed", true)
+            verify(scene.status.includes("UTF-8"))
+            compare(scene.count, 5)
+            verify(before.equals(grabImage(scene)), "A bad edit keeps the last good graph")
+            scene.retry()
+            verify(scene.retrying)
+            tryCompare(scene,"retrying",false)
+            verify(scene.failed && scene.count === 5)
+            verify(before.equals(grabImage(scene)), "Retrying keeps the last good graph")
+            console.info("SESSION_FIX_NOTE")
+            tryCompare(scene, "failed", false)
+            compare(scene.status, "")
+            verify(before.equals(grabImage(scene)), "Recovery preserves the existing layout")
+            console.info("SESSION_BAD_NOTE")
+            tryCompare(scene, "failed", true)
+            scene.reload()
+            tryVerify(() => scene.failed && scene.count === 0 && !scene.loading)
+            console.info("SESSION_FIX_NOTE")
+            tryCompare(scene, "count", 5)
+            compare(scene.status, "")
+            console.info("SESSION_CHECK_SOURCES")
+            tryCompare(panel, "pages", 2)
+            compare(panel.sources.length, 4)
+            const next = findChild(panel, "nextSources")
+            const previous = findChild(panel, "previousSources")
+            tryVerify(() => next.visible && next.enabled && !previous.enabled)
+            waitForRendering(panel, 200)
+            mouseClick(next)
+            tryCompare(panel, "page", 1)
+            tryVerify(() => findChild(panel, "sourceTitle")?.text === "E")
+            verify(previous.enabled && !next.enabled)
+            scene.hideLabels = true
+            compare(panel.sources.length, 0)
+            compare(panel.page, 0)
+            verify(!next.visible)
+            scene.hideLabels = false
+            tryVerify(() => findChild(panel, "sourceTitle")?.text === "A")
         }
 
         function test_toolbar() {
@@ -134,6 +210,9 @@ Item {
             verify(galaxy.active)
             mouseClick(findChild(app.contentItem, "toolbar3D"))
             tryVerify(() => findChild(app.contentItem, "toolbarSlow orbit")?.active)
+            const preview = findChild(app.contentItem, "standaloneScene")
+            const toolbar = findChild(app.contentItem, "standaloneToolbar")
+            tryVerify(() => preview.y + preview.height <= toolbar.y)
             mouseClick(findChild(app.contentItem, "toolbar2D"))
             tryVerify(() => findChild(app.contentItem, "toolbarGalaxy")?.active)
         }

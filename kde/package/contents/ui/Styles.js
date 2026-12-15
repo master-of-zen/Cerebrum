@@ -36,6 +36,7 @@ function defaults(space) {
         background: space ? "#050810" : "#23252b", accent: space ? "#89caff" : "#b4a0ff",
         node: space ? "#bed3fa" : "#bec5cd", link: space ? "#89caff" : "#414141",
         size: 100, opacity: space ? 23 : 100, labels: space ? 7 : 100, labelSize: space ? 13 : 16,
+        labelsAtFit: false,
         motion: space ? 0 : 1, fps: 20, speed: 100,
         coloring: defaultColoring(),
         forces: {center: 100, repel: 100, link: 100, distance: 100}
@@ -48,6 +49,7 @@ function sanitized(values, space) {
     const style = defaults(space)
     style.coloring = coloring(values.coloring)
     style.minimal = !space && values.minimal === true
+    style.labelsAtFit = values.labelsAtFit === true
     if (!style.minimal) style.labelSize = 13
     if (values.forces) {
         for (const key of Object.keys(style.forces)) {

@@ -1,2 +1,4 @@
 module Cerebrum.Native
 plugin cerebrum
+typeinfo cerebrum.qmltypes
+depends QtQuick

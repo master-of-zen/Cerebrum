@@ -14,6 +14,7 @@ Scene {
     nodeScale: style.size / 100
     linkOpacity: style.opacity / 100
     labelLimit: hideLabels ? 0 : style.labels
+    labelsAtFit: style.labelsAtFit === true
     labelSize: style.labelSize
     motion: style.motion
     speed: style.speed / 100

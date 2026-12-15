@@ -36,6 +36,42 @@ fn switching_views_preserves_layout_and_topology() {
 }
 
 #[test]
+fn constellation_fits_narrow_and_wide_views_without_cancelling_zoom() {
+    let mut scene = sample();
+    for size in [[495., 250.], [360., 640.], [1920., 1080.]] {
+        for angle in 0..36 {
+            let camera = Camera {
+                yaw: angle as f32 * 0.175,
+                pitch: 0.2,
+                zoom: 1.,
+            };
+            scene.frame(size, 0., None, false, Some(camera));
+            for p in &scene.positions {
+                assert!((0.04..0.96).contains(&(p.x / size[0])));
+                assert!((0.04..0.96).contains(&(p.y / size[1])));
+            }
+        }
+        scene.frame(
+            size,
+            0.,
+            None,
+            false,
+            Some(Camera {
+                yaw: 0.,
+                pitch: 0.,
+                zoom: 2.,
+            }),
+        );
+        assert!(
+            scene
+                .positions
+                .iter()
+                .any(|p| p.x < 0. || p.y < 0. || p.x > size[0] || p.y > size[1])
+        );
+    }
+}
+
+#[test]
 fn picking_follows_visual_size_without_moving_nodes() {
     let mut scene = sample();
     let size = [1200., 800.];

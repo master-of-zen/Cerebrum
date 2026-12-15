@@ -34,12 +34,15 @@ def test_installer(root):
         run(sys.executable, INSTALLER, "--bundle", bundle)
     with zipfile.ZipFile(bundle) as archive:
         files = archive.namelist()
-        assert sum(name.endswith(".md") for name in files) == 5
+        markdown = [name for name in files if name.endswith(".md")]
+        assert len(markdown) == 6 and "files/USAGE.md" in markdown
+        assert sum("/native/sample/" in name for name in markdown) == 5
         assert not any("tst_" in name or "presets.json" in name for name in files)
     package = root / "package"
     run(sys.executable, INSTALLER, "--pkgdir", package)
     prefix = package / "usr"
     assert (prefix / "share/cerebrum" / PLUGIN / "contents/ui/native").resolve(strict=True) == prefix / "lib/cerebrum"
+    assert (prefix / "lib/cerebrum/cerebrum.qmltypes").is_file()
     arch_version = run(prefix / "bin/cerebrum", "--version")
     assert arch_version.startswith("cerebrum ")
     if os.getuid() == 0:
@@ -68,8 +71,12 @@ def test_installer(root):
         assert run(launcher, "--version") == arch_version
         assert (app / PLUGIN).samefile(plugin)
         assert (app / "App.qml").is_file() and icon.is_file()
+        assert (app / "USAGE.md").read_bytes() == (ROOT / "kde/USAGE.md").read_bytes()
+        assert (app / "NoteFinder.qml").is_file() and (app / "PreviewHelp.qml").is_file()
+        assert (plugin / "contents/ui/HexField.qml").is_file()
         assert "50%%" in entry.read_text()
         native = plugin / "contents/ui/native"
+        assert (native / "cerebrum.qmltypes").is_file()
         assert "Notes: 5" in run(native / "cerebrum-worker", "scan", native / "sample")
     backups = list((state / "cerebrum/backups").glob("before-app-*"))
     assert len(backups) == 1 and (backups[0] / PLUGIN / "legacy").read_text() == "original"

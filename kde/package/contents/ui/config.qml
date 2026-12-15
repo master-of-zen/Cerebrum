@@ -16,7 +16,7 @@ Kirigami.FormLayout {
     twinFormLayouts: parentLayout ? [parentLayout] : []
     property alias formLayout: root
     property alias cfg_Vault: path.text
-    property alias cfg_Spatial: spatial.checked
+    property alias cfg_Spatial: spatialToggle.checked
     property alias cfg_Hover: hover.checked
     property alias cfg_PulseLinks: pulses.checked
     property string cfg_FlatStyle: ""
@@ -40,7 +40,7 @@ Kirigami.FormLayout {
     StyleLibrary {
         id: styles
         objectName: "library"
-        spatial: spatial.checked
+        spatial: spatialToggle.checked
         onEdited: style => {
             if (style.spatial) root.cfg_SpaceStyle = JSON.stringify(style)
             else root.cfg_FlatStyle = JSON.stringify(style)
@@ -98,16 +98,17 @@ Kirigami.FormLayout {
             onAccepted: path.text = decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, ""))
         }
     }
-    Controls.CheckBox { id: spatial; text: qsTr("3D constellation") }
-    Controls.CheckBox { id: hover; text: qsTr("Highlight neighbors on hover") }
+    Controls.CheckBox { id: spatialToggle; text: qsTr("3D constellation") }
+    Controls.CheckBox { id: hover; text: qsTr("Desktop hover (highlight neighbors)") }
     Controls.CheckBox { id: pulses; checked: true; text: qsTr("Pulse new links") }
     StyleEditor {
         id: editor
         objectName: "styleEditor"
         library: styles
+        desktopHover: hover.checked
         closable: false
         Layout.preferredWidth: 362
         Layout.preferredHeight: implicitHeight
-        Kirigami.FormData.label: spatial.checked ? qsTr("3D style") : qsTr("2D style")
+        Kirigami.FormData.label: spatialToggle.checked ? qsTr("3D style") : qsTr("2D style")
     }
 }

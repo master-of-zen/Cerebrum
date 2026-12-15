@@ -20,6 +20,9 @@ pub struct Preset {
     pub size: u16,
     pub opacity: u8,
     pub labels: u8,
+    /// The minimal 2D style normally reveals titles only on hover or zoom.
+    #[serde(default)]
+    pub labels_at_fit: bool,
     #[serde(default = "default_label_size")]
     pub label_size: u8,
     /// 2D: slow drift, Galaxy, settle. 3D: slow orbit, glide, still.

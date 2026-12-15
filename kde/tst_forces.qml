@@ -6,17 +6,17 @@ Item {
     id: page
     width: 1024
     height: 720
-    StyleLibrary { id: library }
+    StyleLibrary { id: styles }
     StyledScene {
         id: scene
-        style: library.current
+        style: styles.current
         anchors.fill: parent
         interactive: true
         allowDrag: true
     }
     StyleEditor {
         id: editor
-        library: library
+        library: styles
         visible: false
         anchors.right: parent.right
         height: Math.min(implicitHeight, page.height - 80)
@@ -27,7 +27,7 @@ Item {
         name: "Forces"
         when: windowShown
         function test_fitDragZoomAndSave() {
-            tryCompare(library,"busy",false)
+            tryCompare(styles,"busy",false)
             tryCompare(scene,"count",5)
             mouseMove(scene,5,5)
             tryCompare(scene,"settling",false,5000)
@@ -48,7 +48,7 @@ Item {
             const settle = findChild(editor,"motionSettle")
             tryVerify(() => settle.visible && settle.width > 50)
             mouseClick(settle)
-            compare(library.current.motion,2)
+            compare(styles.current.motion,2)
             verify(!scene.galaxy && !scene.moving)
             editor.visible = false
             wait(120)
@@ -95,7 +95,7 @@ Item {
             const edited = scene.forces.repel
             verify(edited > 150,"Updated repulsion is " + edited)
             verify(scene.holdScale)
-            compare(library.choices[0].forces.repel,100)
+            compare(styles.choices[0].forces.repel,100)
             tryCompare(scene,"settling",true)
             scene.paused = true
             tryCompare(scene,"settling",false)
@@ -105,22 +105,22 @@ Item {
             compare(scene.zoom,1)
             verify(!scene.holdScale)
             compare(scene.forces.repel,edited)
-            library.save("Attraction test",false)
-            tryCompare(library,"busy",false)
-            compare(library.error,"")
-            compare(library.saved[0].forces.repel,edited)
-            compare(library.saved[0].motion,1)
-            compare(library.saved[0].minimal,true)
+            styles.save("Attraction test",false)
+            tryCompare(styles,"busy",false)
+            compare(styles.error,"")
+            compare(styles.saved[0].forces.repel,edited)
+            compare(styles.saved[0].motion,1)
+            compare(styles.saved[0].minimal,true)
             compare(editor.modified,false)
             waitForRendering(editor,250)
             mouseClick(findChild(editor,"resetForces"))
             compare(scene.forces.repel,100)
             verify(editor.modified)
-            editor.pick(library.saved[0])
+            editor.pick(styles.saved[0])
             compare(scene.forces.repel,edited)
-            library.remove("Attraction test")
-            tryCompare(library,"busy",false)
-            compare(library.saved.length,0)
+            styles.remove("Attraction test")
+            tryCompare(styles,"busy",false)
+            compare(styles.saved.length,0)
             scene.paused = false
             tryCompare(scene,"settling",true)
             tryCompare(scene,"settling",false,5000)

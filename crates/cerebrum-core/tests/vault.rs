@@ -50,6 +50,14 @@ fn references_and_edges_have_different_counts() {
     let graph = load_vault(root).unwrap();
     assert_eq!(graph.links, [(0, 1), (0, 2), (1, 0)]);
     assert_eq!((graph.unresolved, graph.ambiguous), (2, 1));
+    let (indexed, notes) = cerebrum_core::load_indexed_vault(root).unwrap();
+    assert_eq!(indexed, graph);
+    assert_eq!((notes[0].unresolved, notes[0].ambiguous), (2, 1));
+    assert!(
+        notes[1..]
+            .iter()
+            .all(|n| n.unresolved == 0 && n.ambiguous == 0)
+    );
 }
 
 #[test]
@@ -74,6 +82,43 @@ info: "[[Metadata]]"
     let graph = load_vault(dir.path()).unwrap();
     assert_eq!((graph.unresolved, graph.ambiguous), (0, 0));
     assert!(graph.links.is_empty());
+}
+
+#[test]
+fn obsidian_comments_hide_links_in_both_scans() {
+    let dir = tempdir().unwrap();
+    write(
+        dir.path(),
+        "A.md",
+        "%% [[B]] %% `%%` [[C]]\n\n%% hidden\n\n[b](B.md) ![[Missing]]\n%% [[D]]",
+    );
+    for name in ["B.md", "C.md", "D.md"] {
+        write(dir.path(), name, "");
+    }
+    let graph = load_vault(dir.path()).unwrap();
+    assert_eq!(graph.links, [(0, 2), (0, 3)]);
+    assert_eq!(graph.unresolved, 0);
+    assert_eq!(
+        cerebrum_core::load_indexed_vault(dir.path()).unwrap().0,
+        graph
+    );
+}
+
+#[test]
+fn nested_markdown_links_prefer_the_source_folder_while_wikilinks_use_the_root() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "Area/Here.md",
+        "[nearby](Notes/Post.md?view=full#body)",
+    );
+    write(root, "Area/Notes/Post.md", "");
+    write(root, "Area/Wiki.md", "[[Notes/Post]]");
+    write(root, "Notes/Post.md", "");
+    let graph = load_vault(root).unwrap();
+    assert_eq!(graph.links, [(0, 1), (2, 3)]);
+    assert_eq!(graph.unresolved, 0);
 }
 
 #[test]

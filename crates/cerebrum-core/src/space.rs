@@ -18,18 +18,28 @@ impl Camera {
         depth: &mut [f32],
     ) {
         let rotation = Quat::from_rotation_x(self.pitch) * Quat::from_rotation_y(self.yaw);
-        let distance = 3.15 / self.zoom.clamp(0.45, 4.);
-        let focal = size.y.min(size.x * 1.4) * 1.1;
-        for ((&p, out), z) in world.iter().zip(positions).zip(depth) {
+        const FIT_DISTANCE: f32 = 3.15;
+        let distance = FIT_DISTANCE / self.zoom.clamp(0.45, 4.);
+        let mut focal = size.y.min(size.x * 1.4) * 1.1;
+        // Fit the perspective projection at 100%, even on a narrow display.
+        // Measure at the neutral distance so zooming in still leaves the frame.
+        let mut extent = Vec2::ZERO;
+        for ((&p, out), z) in world.iter().zip(positions.iter_mut()).zip(depth) {
             let view = rotation * p;
+            extent = extent.max(view.truncate().abs() / (FIT_DISTANCE - view.z).max(0.15));
             let range = distance - view.z;
             // A zero scale tells the host to cull points behind the near plane.
             *z = if range > 0.15 {
-                (3.15 / range).min(4.)
+                (FIT_DISTANCE / range).min(4.)
             } else {
                 0.
             };
-            *out = size * 0.5 + view.truncate() * (focal / range.max(0.15));
+            *out = view.truncate() / range.max(0.15);
+        }
+        let fit = size * 0.455 / extent.max(Vec2::splat(0.001));
+        focal = focal.min(fit.min_element());
+        for point in positions {
+            *point = size * 0.5 + *point * focal;
         }
     }
 }

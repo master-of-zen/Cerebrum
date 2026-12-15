@@ -1,3 +1,4 @@
+pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls.Basic as C
@@ -17,6 +18,7 @@ Rectangle {
     readonly property bool compact: embedded && height < 651
     property bool naming: false
     property bool privatePreview: false
+    property bool desktopHover: true
     signal closed()
     signal tuningForces()
     signal fitRequested()
@@ -28,19 +30,34 @@ Rectangle {
     property var colorStats: ({})
     property string colorProblem: ""
     property int noteCount: -1
-    onSectionChanged: scroll.contentItem.contentY = 0
+    onSectionChanged: scrollToTop()
     onConfirmChanged: if (confirm && scrollable) Qt.callLater(embedded ? scrollToTop : scrollToEnd)
-    function scrollToTop() { scroll.contentItem.contentY = 0 }
+    function scrollToTop() {
+        const view = scroll.contentItem as Flickable
+        if (view) view.contentY = 0
+    }
     function scrollToEnd() {
-        scroll.contentItem.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight)
+        const view = scroll.contentItem as Flickable
+        if (view) view.contentY = Math.max(0, scroll.contentHeight-scroll.availableHeight)
     }
     function showSave() {
+        confirm = ""
         naming = true
         Qt.callLater(() => {
             scrollToTop()
             nameField.forceActiveFocus()
             nameField.selectAll()
         })
+    }
+    function savePreset() {
+        if (!saveButton.enabled) return
+        if (personal) confirm = "update"
+        else library.save(nameField.text,false)
+    }
+    function cancelSave() {
+        confirm = ""
+        naming = false
+        syncName()
     }
     readonly property string lookName: look.name
     readonly property var personal: library.saved.find(p => p.name.toLowerCase() === nameField.text.trim().toLowerCase())
@@ -66,10 +83,10 @@ Rectangle {
         }
     }
     Connections {
-        target: Qt.application
+        target: Application
         function onStateChanged() {
             // Qt Quick embedded in System Settings has an offscreen window.
-            if (editor.visible && Qt.application.state === Qt.ApplicationActive)
+            if (editor.visible && Application.state === Qt.ApplicationActive)
                 editor.library.refresh()
         }
     }
@@ -154,7 +171,9 @@ Rectangle {
             to: range.maximum
             stepSize: range.step
             snapMode: C.Slider.SnapAlways
-            value: range.amount
+            // The 2D label limit can arrive before the 3D maximum changes.
+            // Bind to both bounds so the thumb follows the restored value.
+            value: Math.max(from, Math.min(to, range.amount))
             onMoved: {
                 if (range.force) {
                     editor.tuningForces()
@@ -212,7 +231,8 @@ Rectangle {
                 Layout.fillWidth: true
                 Caption {
                     Layout.fillWidth: true
-                    text: editor.embedded ? qsTr("Presets") : editor.look.name + (editor.modified ? "  ·  Edited" : "")
+                    text: editor.embedded ? (editor.modified && editor.original ? qsTr("Custom style") : qsTr("Presets"))
+                        : editor.look.name + (editor.modified && editor.original ? qsTr("  ·  Edited") : "")
                     font.pixelSize: 17
                     font.weight: Font.DemiBold
                     elide: Text.ElideRight
@@ -227,9 +247,9 @@ Rectangle {
                 Action {
                     objectName: "showSave"
                     visible: editor.embedded
-                    text: editor.naming ? qsTr("Done") : qsTr("Save preset…")
+                    text: editor.naming ? qsTr("Close") : qsTr("Save preset…")
                     onClicked: {
-                        if (editor.naming) { editor.naming = false; editor.confirm = "" }
+                        if (editor.naming) editor.cancelSave()
                         else editor.showSave()
                     }
                 }
@@ -460,18 +480,13 @@ Rectangle {
                                     picker.open()
                                 }
                             }
-                            Entry {
+                            HexField {
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: 85
                                 objectName: swatch.modelData.key + "Hex"
                                 Accessible.name: swatch.modelData.title + " hex"
-                                text: editor.look[swatch.modelData.key]
-                                maximumLength: 7
-                                selectByMouse: true
-                                onEditingFinished: {
-                                    if (/^#?[0-9a-fA-F]{6}$/.test(text)) editor.library.change(swatch.modelData.key,"#"+text.slice(-6).toLowerCase())
-                                    text = Qt.binding(() => editor.look[swatch.modelData.key])
-                                }
+                                hex: editor.look[swatch.modelData.key]
+                                onCommitted: color => editor.library.change(swatch.modelData.key,color)
                             }
                         }
                     }
@@ -481,7 +496,36 @@ Rectangle {
             Range { visible: editor.editingAppearance; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
             Range { visible: editor.editingAppearance; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
             Range { visible: editor.editingAppearance; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }
-            Rectangle { visible: editor.embedded && !editor.editingColors; Layout.fillWidth: true; height: 1; color: "#303846" }
+            RowLayout {
+                visible: editor.editingAppearance && editor.look.minimal && editor.look.labels > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Caption { text: qsTr("Show labels"); color: editor.ink; Layout.preferredWidth: editor.embedded ? 98 : 84 }
+                Action {
+                    objectName: "labelsOnZoom"
+                    Layout.fillWidth: true
+                    text: qsTr("Hover or zoom")
+                    primary: !editor.look.labelsAtFit
+                    onClicked: editor.library.change("labelsAtFit",false)
+                }
+                Action {
+                    objectName: "labelsAlways"
+                    Layout.fillWidth: true
+                    text: qsTr("Always")
+                    primary: editor.look.labelsAtFit
+                    onClicked: editor.library.change("labelsAtFit",true)
+                }
+            }
+            Caption {
+                Layout.fillWidth: true
+                visible: editor.editingAppearance && text !== ""
+                wrapMode: Text.Wrap
+                text: editor.look.labels === 0 ? qsTr("Labels are off for the preview and wallpaper.")
+                    : editor.privatePreview ? qsTr("Names are hidden in this preview only. Set Max labels to 0 to hide them on the wallpaper.")
+                    : !editor.desktopHover && editor.look.minimal && !editor.look.labelsAtFit
+                        ? qsTr("Turn on Desktop hover to reveal titles on the wallpaper, or choose Always.") : ""
+            }
+            Rectangle { visible: editor.embedded && !editor.editingColors; Layout.fillWidth: true; implicitHeight: 1; color: "#303846" }
             Caption {
                 visible: editor.embedded && !editor.editingColors
                 text: qsTr("Motion")
@@ -517,7 +561,7 @@ Rectangle {
                 parent: editor.embedded ? saveSlot : body
                 Layout.fillWidth: true
                 spacing: 9
-                Rectangle { visible: !editor.embedded; Layout.fillWidth: true; height: 1; color: "#324156" }
+                Rectangle { visible: !editor.embedded; Layout.fillWidth: true; implicitHeight: 1; color: "#324156" }
                 RowLayout {
                     Layout.fillWidth: true
                     visible: !editor.embedded || editor.naming
@@ -527,18 +571,23 @@ Rectangle {
                         objectName: "styleName"
                         maximumLength: 48
                         placeholderText: qsTr("Name this preset")
+                        Accessible.name: qsTr("Preset name")
                         selectByMouse: true
                         onTextChanged: { editor.confirm = ""; editor.library.message = "" }
+                        onAccepted: editor.savePreset()
+                        Keys.onEscapePressed: event => {
+                            if (editor.confirm) editor.confirm = ""
+                            else if (editor.embedded) editor.cancelSave()
+                            else event.accepted = false
+                        }
                     }
                     Action {
+                        id: saveButton
                         objectName: "saveStyle"
                         primary: true
                         text: editor.personal ? qsTr("Update") : qsTr("Save")
                         enabled: !editor.library.busy && !editor.library.warning && nameField.text.trim().length > 0
-                        onClicked: {
-                            if (editor.personal) editor.confirm="update"
-                            else editor.library.save(nameField.text,false)
-                        }
+                        onClicked: editor.savePreset()
                     }
                     Action {
                         objectName: "deleteStyle"
@@ -570,7 +619,7 @@ Rectangle {
                     visible: !editor.embedded || !!(editor.library.error || editor.library.warning || editor.library.message)
                     wrapMode: Text.Wrap
                     color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
-                    text: editor.library.error || editor.library.warning || editor.library.message || (editor.privatePreview ? qsTr("Titles hidden for this preview only.") : editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                    text: editor.library.error || editor.library.warning || editor.library.message || (editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal && !editor.look.labelsAtFit && editor.look.labels > 0 ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
                 }
             }
         }

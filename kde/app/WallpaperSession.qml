@@ -15,6 +15,7 @@ QtObject {
     property var displays: []
     property var drafts: []
     property var original: []
+    property var offlineOriginal: null
     property int index: -1
     property bool started: false
     property bool applying: false
@@ -27,8 +28,10 @@ QtObject {
         vault: vault, flat: library.flat, space: library.space,
         spatial: library.spatial, hover: hover, pulseLinks: pulseLinks
     })
-    readonly property bool edited: !!original[index] && !Styles.equal(original[index], draft)
+    readonly property bool edited: display ? changedAt(index)
+                                           : !!offlineOriginal && !Styles.equal(offlineOriginal, draft)
     readonly property bool current: !!display?.config && !edited && !stale
+    onDraftChanged: if (ready && !applying) problem = ""
     signal applied(int amount)
     signal switched()
 
@@ -57,11 +60,15 @@ QtObject {
         index = next
         load(drafts[next])
     }
+    function changedAt(i) {
+        return !!original[i] && !Styles.equal(original[i], i === index ? draft : drafts[i])
+    }
     function hasEdits() {
-        return original.some((value, i) => !Styles.equal(value, i === index ? draft : drafts[i]))
+        return edited || original.some((value, i) => changedAt(i))
     }
     function reset() {
-        if (original[index]) load(original[index])
+        const saved = original[index] ?? offlineOriginal
+        if (saved) load(saved)
     }
     function refresh() {
         if (desktop.busy) return
@@ -84,10 +91,13 @@ QtObject {
         const wasApplying = applying
         applying = false
         if (error) {
-            if (!started && useStartupVault) vault = startupVault
+            if (!started) {
+                if (useStartupVault) vault = startupVault
+                offlineOriginal = draft
+            }
             started = true
             problem = (amount ? qsTr("Applied to %1 displays. ").arg(amount) : "") + error
-            if (!wasApplying || amount) stale = true
+            if (!wasApplying || amount || screens.length) stale = true
             return
         }
         problem = ""
@@ -116,8 +126,8 @@ QtObject {
         index = previous >= 0 ? previous : Math.max(0, preferred)
         original = displays.map(s => fromDesktop(s.config))
         drafts = original.slice()
-        load(original[index] ?? fromDesktop(null))
-        if (!started && useStartupVault) vault = startupVault
+        const settings = original[index] ?? fromDesktop(null)
+        load(!started && useStartupVault ? Object.assign({}, settings, {vault:startupVault}) : settings)
         started = true
         if (!desktop.installed) problem = qsTr("Install the Cerebrum wallpaper to enable Apply.")
     }
