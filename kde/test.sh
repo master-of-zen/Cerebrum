@@ -21,6 +21,18 @@ with tempfile.TemporaryDirectory() as config:
     env=dict(os.environ, XDG_CONFIG_HOME=config)
     for test in sorted(Path("kde").glob("tst_*.qml")):
         command = ["xvfb-run","-a",qt+"/qmltestrunner","-input",build/test.name]
+        if test.stem == "tst_app":
+            for folder in ("Active", "Archive"):
+                vault = Path(config)/"duplicates"/folder
+                vault.mkdir(parents=True)
+                (vault/"Plan.md").write_text("[[Missing]]")
+            # Qt's fallback theme provides multiple bindings per standard key.
+            # Exercise a clean preview-only launch even on a KDE build host.
+            preview = env.copy()
+            for key in ("XDG_CURRENT_DESKTOP", "KDE_FULL_SESSION", "QT_QPA_PLATFORMTHEME"):
+                preview.pop(key, None)
+            subprocess.run(command,env=preview,check=True)
+            continue
         if test.stem != "tst_session":
             subprocess.run(command,env=env,check=True)
             continue

@@ -222,6 +222,7 @@ C.ApplicationWindow {
         property string action
         readonly property bool all: action === "all"
         readonly property bool quitting: action === "close"
+        readonly property bool reloading: action === "reload"
         readonly property string editedDisplays: wallpaperSession.displays.filter((s, i) => wallpaperSession.changedAt(i))
             .map(s => qsTr("Display %1").arg(s.screen + 1)).join(", ")
         modal: true
@@ -245,11 +246,14 @@ C.ApplicationWindow {
                 wrapMode: Text.Wrap
                 text: confirmBox.all
                     ? qsTr("Replace the wallpaper and any unsaved preview edits on all %1 connected displays with this vault and both styles.").arg(wallpaperSession.displays.length)
-                    : (confirmBox.quitting
-                        ? qsTr("Closing will discard your preview changes.")
-                        : qsTr("Reloading will discard your preview changes."))
-                        + (confirmBox.editedDisplays ? "\n" + confirmBox.editedDisplays : "")
-                        + "\n\n" + qsTr("Saved presets and applied wallpapers will stay in place.")
+                    : confirmBox.reloading
+                        ? (confirmBox.editedDisplays
+                            ? qsTr("You have edits on %1. You can keep them if each edited display is connected and its wallpaper settings are unchanged.").arg(confirmBox.editedDisplays)
+                            : qsTr("Keep edits to preview your changes on the selected display after connecting to Plasma."))
+                            + "\n\n" + qsTr("Reloading won’t apply a wallpaper.")
+                        : qsTr("Closing will discard your preview changes.")
+                            + (confirmBox.editedDisplays ? "\n" + confirmBox.editedDisplays : "")
+                            + "\n\n" + qsTr("Saved presets and applied wallpapers will stay in place.")
                 color: "#bfccde"
                 font.pixelSize: 14
             }
@@ -266,8 +270,8 @@ C.ApplicationWindow {
                 StudioButton {
                     objectName: "continueAction"
                     text: confirmBox.all ? qsTr("Apply to all")
-                        : confirmBox.quitting ? qsTr("Discard and close") : qsTr("Reload")
-                    primary: !confirmBox.quitting
+                        : confirmBox.quitting ? qsTr("Discard and close") : qsTr("Discard edits")
+                    primary: confirmBox.all
                     enabled: !app.desktop.busy && (!confirmBox.all || studioHeader.canApply)
                     onClicked: {
                         confirmBox.close()
@@ -278,6 +282,14 @@ C.ApplicationWindow {
                         }
                         else wallpaperSession.refresh()
                     }
+                }
+                StudioButton {
+                    objectName: "keepEdits"
+                    visible: confirmBox.reloading
+                    text: qsTr("Keep edits")
+                    primary: true
+                    enabled: !app.desktop.busy
+                    onClicked: { confirmBox.close(); wallpaperSession.refresh(true) }
                 }
             }
         }
@@ -294,10 +306,10 @@ C.ApplicationWindow {
         }
     }
     Shortcut {
-        sequence: StandardKey.Find
+        sequences: [StandardKey.Find]
         enabled: app.shortcutsAvailable && pane.finder.available
         onActivated: pane.finder.open()
     }
-    Shortcut { sequence: StandardKey.Open; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: studioHeader.choose() }
-    Shortcut { sequence: StandardKey.Save; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: editor.showSave() }
+    Shortcut { sequences: [StandardKey.Open]; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: studioHeader.choose() }
+    Shortcut { sequences: [StandardKey.Save]; enabled: app.shortcutsAvailable && !pane.expanded; onActivated: editor.showSave() }
 }

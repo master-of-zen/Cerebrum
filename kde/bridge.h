@@ -9,6 +9,9 @@
 
 struct GraphNode {
   QString label;
+  // Optional vault-relative filename for the finder and Observatory.
+  QString path;
+  const QString &title() const { return path.isEmpty() ? label : path; }
   float radius;
   int degree;
   QPointF pos;
@@ -31,6 +34,7 @@ class GraphItem : public QQuickItem {
   QML_ELEMENT
   Q_PROPERTY(QVariantList labels READ labels NOTIFY changed)
   Q_PROPERTY(QString status READ status NOTIFY changed)
+  Q_PROPERTY(QString unreadableNote READ unreadableNote NOTIFY changed)
   Q_PROPERTY(bool loading READ loading NOTIFY changed)
   Q_PROPERTY(bool retrying READ retrying NOTIFY changed)
   Q_PROPERTY(bool failed READ failed NOTIFY changed)
@@ -106,6 +110,7 @@ class GraphItem : public QQuickItem {
   bool awaitingFirstFrame = true;
   bool rescanPending = false;
   QString problem;
+  QString failedNote;
 
   // Search is local to this preview. Never put the query into a worker
   // request, a shared layout or a preset. Exclude fading, deleted notes.
@@ -150,6 +155,9 @@ public:
   Q_INVOKABLE bool retryScan();
   bool failed() const { return !problem.isEmpty(); }
   QString status() const;
+  QString unreadableNote() const {
+    return labelLimit > 0 ? failedNote : QString();
+  }
   QVariantList labels() const { return cachedLabels; }
   QVariantList makeLabels() const;
 signals:

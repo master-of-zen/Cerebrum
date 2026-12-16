@@ -8,7 +8,7 @@ Rectangle {
     readonly property bool available: graph.labelLimit > 0 && graph.count > 0 && !graph.failed
     readonly property var match: graph.match
     visible: false
-    implicitHeight: 42
+    implicitHeight: result.visible ? 66 : 42
     color: "#f3151a23"
     radius: 11
     border.color: "#42536a"
@@ -31,7 +31,9 @@ Rectangle {
     }
     onAvailableChanged: if (!available) close()
     RowLayout {
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         anchors.margins: 5
         spacing: 4
         C.TextField {
@@ -43,7 +45,7 @@ Rectangle {
             implicitHeight: 32
             color: "#edf2ff"
             font.pixelSize: 13
-            placeholderText: qsTr("Find a note by title")
+            placeholderText: qsTr("Find by title or path")
             Accessible.name: placeholderText
             placeholderTextColor: "#a1b0c4"
             selectByMouse: true
@@ -53,19 +55,6 @@ Rectangle {
             Keys.onDownPressed: finder.step(1)
             Keys.onEscapePressed: finder.close()
             onAccepted: finder.step(1)
-        }
-        Text {
-            visible: finder.width > 530 && finder.match.count > 0
-            Layout.fillWidth: true
-            Layout.preferredWidth: 150
-            Layout.minimumWidth: 0
-            Layout.leftMargin: 6
-            textFormat: Text.PlainText
-            font.pixelSize: 13
-            color: "#edf2ff"
-            text: finder.match.count ? finder.match.title + "  ·  " + (finder.match.links === 1
-                ? qsTr("1 link") : qsTr("%1 links").arg(finder.match.links)) : ""
-            elide: Text.ElideRight
         }
         Text {
             objectName: "findCount"
@@ -101,6 +90,29 @@ Rectangle {
             implicitHeight: 32
             quiet: true
             onClicked: finder.close()
+        }
+    }
+    RowLayout {
+        id: result
+        visible: finder.match.count > 0
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        anchors.bottomMargin: 7
+        spacing: 12
+        NotePath {
+            objectName: "findPath"
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            text: finder.match.path ?? ""
+        }
+        Text {
+            font.pixelSize: 13
+            color: "#a8d8ff"
+            text: !finder.match.count ? "" : finder.match.links === 1
+                ? qsTr("1 link") : qsTr("%1 links").arg(finder.match.links)
         }
     }
 }

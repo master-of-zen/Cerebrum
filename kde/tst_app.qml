@@ -1,3 +1,4 @@
+import QtCore
 import QtQuick
 import QtTest
 import "io.github.master_of_zen.cerebrum/contents/ui/Styles.js" as Styles
@@ -16,6 +17,7 @@ Item {
         property var screens: []
         property int writes: 0
         property int selected: -1
+        property int failAt: -1
         property bool all: false
         signal finished(var screens, string error, int applied)
         signal outputsChanged()
@@ -39,6 +41,12 @@ Item {
                 const result = JSON.parse(JSON.stringify(screens))
                 for (const d of result) {
                     if (!every && d.screen !== index) continue
+                    if (every && d.screen === failAt) {
+                        screens = result
+                        finished(screens, "Could not set the next wallpaper.", d.screen)
+                        return
+                    }
+                    d.plugin = "io.github.master_of_zen.cerebrum"
                     d.config = {
                         Vault:settings.vault, Spatial:settings.spatial,
                         FlatStyle:JSON.stringify(settings.flat), SpaceStyle:JSON.stringify(settings.space),
@@ -57,6 +65,7 @@ Item {
         property var scene
         property var session
         function init() {
+            failOnWarning(/QML Shortcut/)
             const style = Styles.defaults(false)
             style.coloring.mode = "automatic"
             style.speed = 120
@@ -67,6 +76,7 @@ Item {
                     FlatStyle:JSON.stringify(style), SpaceStyle:JSON.stringify(Styles.defaults(true))
                 }}]
             fake.writes = 0
+            fake.failAt = -1
             fake.error = ""
             fake.installed = true
         }
@@ -166,6 +176,33 @@ Item {
             session.select(0)
             verify(scene.spatial && session.current)
         }
+        function test_partialApplyKeepsUnwrittenDraft() {
+            openApp()
+            session.select(0)
+            click("presetGraphite")
+            session.select(1)
+            click("view3D")
+            fake.failAt = 1
+            click("moreTargets")
+            click("applyAll")
+            click("continueAction")
+            tryVerify(() => !fake.busy && session.problem.startsWith("Applied to 1 display."))
+            verify(fake.screens[0].config.Spatial && !fake.screens[1].config.Spatial)
+            verify(session.stale && !button("applyWallpaper").enabled)
+            click("refresh")
+            click("keepEdits")
+            tryVerify(() => !fake.busy)
+            verify(session.ready, session.problem)
+            verify(scene.spatial && session.edited)
+            compare(fake.writes, 1)
+            session.select(0)
+            verify(scene.spatial && session.current)
+            session.select(1)
+            click("applyWallpaper")
+            tryVerify(() => !fake.busy && session.current)
+            compare(fake.writes, 2)
+            verify(!fake.all && fake.screens[1].config.Spatial)
+        }
         function test_observatoryAndPresets() {
             openApp()
             click("observatory")
@@ -220,6 +257,68 @@ Item {
             click("continueAction")
             tryVerify(() => session.current)
             verify(!session.pulseLinks)
+        }
+        function test_keepDraftsOnReload() {
+            openApp({width:852,height:516})
+            click("view3D")
+            session.select(0)
+            click("presetGraphite")
+            fake.outputsChanged()
+            const first = fake.screens[0]
+            const second = fake.screens[1]
+            // A screen number alone must never identify the target.
+            fake.screens = [Object.assign({},second,{screen:0}), Object.assign({},first,{screen:1})]
+            click("refresh")
+            click("keepEdits")
+            tryVerify(() => session.ready && session.index === 1)
+            compare(session.display.id, first.id)
+            compare(session.library.current.name, "Graphite")
+            verify(session.changedAt(0) && session.changedAt(1))
+            session.select(0)
+            verify(scene.spatial && session.edited)
+            fake.screens = [fake.screens[0]]
+            fake.outputsChanged()
+            click("refresh")
+            click("keepEdits")
+            tryVerify(() => !fake.busy && session.problem.includes("disconnected"))
+            verify(!session.ready && session.changedAt(0) && session.changedAt(1))
+            compare(session.displays.length, 2)
+            session.select(1)
+            compare(session.library.current.name, "Graphite")
+            // A setting changed in Plasma must still block a stale apply.
+            const changed = Object.assign({},second.config,{Hover:false})
+            fake.screens = [first, Object.assign({},second,{config:changed})]
+            session.refresh(true)
+            tryVerify(() => !fake.busy)
+            verify(session.stale && session.problem.includes("DP-2"))
+            verify(!button("applyWallpaper").enabled)
+            session.reset()
+            session.select(0)
+            session.reset()
+            session.refresh()
+            fake.outputsChanged()
+            tryVerify(() => !fake.busy)
+            verify(session.stale && !session.ready)
+            session.refresh()
+            tryVerify(() => session.ready && !session.hasEdits())
+            compare(session.hover,false)
+            compare(fake.writes,0)
+        }
+        function test_keepPreviewAfterConnecting() {
+            fake.error = "Preview only"
+            openApp()
+            click("view3D")
+            click("presetSolar dust")
+            fake.error = ""
+            click("refresh")
+            click("keepEdits")
+            tryVerify(() => session.ready)
+            compare(session.index,1)
+            compare(session.library.current.name,"Solar dust")
+            verify(scene.spatial && session.edited)
+            compare(fake.writes,0)
+            click("revertDraft")
+            verify(!scene.spatial && session.current)
         }
         function test_badVaultAndCompactLayout() {
             fake.screens = [fake.screens[0]]
@@ -290,7 +389,7 @@ Item {
             keyClick(Qt.Key_2)
             tryVerify(() => !scene.spatial)
             compare(button("labelsSlider").value, session.library.flat.labels)
-            click("showSave")
+            keyClick(Qt.Key_S, Qt.ControlModifier)
             const field = button("styleName")
             tryVerify(() => field.activeFocus)
             field.text = "Compact"
@@ -306,6 +405,40 @@ Item {
             click("confirmAction")
             tryVerify(() => !session.library.busy && !session.library.saved.length)
             compare(fake.writes,0)
+        }
+        function test_identicalTitles() {
+            const config = StandardPaths.writableLocation(StandardPaths.GenericConfigLocation)
+            const path = decodeURIComponent(config.toString().replace(/^file:\/\//, "")) + "/duplicates"
+            openApp({useStartupVault:true, startupVault:path, width:852,height:516})
+            tryCompare(scene, "count", 2)
+            tryVerify(() => scene.referenceSources[0]?.title === "Active/Plan.md")
+            compare(scene.referenceSources[1].title, "Archive/Plan.md")
+            click("findNote")
+            const query = button("findQuery")
+            const result = button("findPath")
+            query.text = "plan"
+            compare(scene.match.count, 2)
+            compare(result.text, "Active/Plan.md")
+            tryVerify(() => result.visible && !result.truncated)
+            // A fresh topology for a different rendering style must keep
+            // the first match, even though the last one has the same title.
+            session.library.change("minimal", false)
+            tryVerify(() => button("graph").labels.length === 2)
+            compare(result.text, "Active/Plan.md")
+            compare(scene.match.number, 1)
+            click("nextNote")
+            compare(result.text, "Archive/Plan.md")
+            compare(button("graph").labels[0].title, "Plan")
+            query.text = "active/pla"
+            compare(scene.match.count, 1)
+            compare(result.text, "Active/Plan.md")
+            query.text = "PLAN.MD"
+            compare(scene.match.count, 2)
+            click("hideNames")
+            compare(scene.match.count, 0)
+            compare(scene.referenceSources.length, 0)
+            compare(result.text, "")
+            verify(!result.visible)
         }
         function test_findInPreview() {
             openApp()

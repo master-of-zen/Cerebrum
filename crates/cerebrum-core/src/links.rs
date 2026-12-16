@@ -17,7 +17,7 @@ pub(super) enum Target {
 #[derive(Default)]
 pub(super) struct Index {
     paths: HashMap<String, Target>,
-    names: HashMap<String, Target>,
+    suffixes: HashMap<String, Target>,
 }
 
 impl Index {
@@ -25,12 +25,22 @@ impl Index {
         let mut index = Self::default();
         for (id, path) in notes.iter().enumerate() {
             let key = path[..path.len() - 3].to_lowercase();
-            let name = key.rsplit('/').next().unwrap().to_owned();
-            for (map, key) in [(&mut index.paths, key), (&mut index.names, name)] {
+            let insert = |map: &mut HashMap<String, Target>, key: String| {
                 map.entry(key)
                     .and_modify(|value| *value = Target::Ambiguous)
                     .or_insert(Target::Found(id));
+            };
+            // In addition to a bare title, a wikilink can use the last few
+            // folders of a note's path to disambiguate it.
+            let mut suffix = key.as_str();
+            while let Some((_, rest)) = suffix.split_once('/') {
+                suffix = rest;
+                insert(&mut index.suffixes, suffix.to_owned());
             }
+            if !key.contains('/') {
+                insert(&mut index.suffixes, key.clone());
+            }
+            insert(&mut index.paths, key);
         }
         index
     }
@@ -51,8 +61,18 @@ impl Index {
         else {
             return None;
         };
+        if matches!(link_type, LinkType::Email | LinkType::Autolink) {
+            return None;
+        }
         let wiki = matches!(link_type, LinkType::WikiLink { .. });
-        let raw = dest_url.split('#').next()?.trim();
+        // In a table the alias separator is written as \|. The parser
+        // splits at the pipe, leaving the escape on the destination.
+        let destination = if matches!(link_type, LinkType::WikiLink { has_pothole: true }) {
+            dest_url.strip_suffix('\\').unwrap_or(dest_url)
+        } else {
+            dest_url
+        };
+        let raw = destination.split('#').next()?.trim();
         let raw = if wiki { raw } else { raw.split('?').next()? };
         if raw.starts_with("//") || raw.contains(':') {
             return None;
@@ -104,8 +124,10 @@ impl Index {
         }
         if rooted || key.contains('/') {
             let exact = self.paths.get(key.trim_start_matches('/')).copied();
-            return if rooted || wiki {
+            return if rooted {
                 exact
+            } else if wiki {
+                exact.or_else(|| self.suffixes.get(key).copied())
             } else {
                 // Markdown destinations are relative to the linking document.
                 // Keep the vault-root fallback for exported Obsidian links.
@@ -116,6 +138,6 @@ impl Index {
         if !wiki && let Some(hit) = local() {
             return hit;
         }
-        self.names.get(key).copied().unwrap_or(Target::Missing)
+        self.suffixes.get(key).copied().unwrap_or(Target::Missing)
     }
 }

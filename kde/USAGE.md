@@ -13,7 +13,7 @@ overlapping labels and caps 3D at seven.
 
 | In the desktop app | Action |
 | --- | --- |
-| **Ctrl+F** | Find a note by title. Use **↑**, **↓** or **Enter** to cycle through matches. **Esc** clears the search. |
+| **Ctrl+F** | Find a title or type a path such as `Sky/Orion`. Use **↑**, **↓** or **Enter** to cycle through matches. **Esc** clears the search. |
 | **Ctrl+S** | Save the current 2D or 3D style to the preset library. |
 | **F11** / **Esc** | Enter or leave full screen. |
 | **F1** | Show controls and shortcuts. |
@@ -29,8 +29,11 @@ Click the preview to use these controls.
 | **O** | Inspect link counts and recent changes in Observatory. |
 | **Space**, **L** | Pause the preview or hide names in the preview. |
 
+Search results show the filename relative to your vault so you can tell
+same-titled notes apart. Hover over a shortened result to see the full path.
+
 The eye button, **L** and `cerebrum --no-labels` hide preview titles,
-search and category names. The folder path and editor fields remain visible.
+note paths, search and category names. The vault folder and editor fields remain visible.
 To hide titles **on the wallpaper**, set **Max labels** to **0** for the
 active style and click **Apply wallpaper**.
 
@@ -45,14 +48,24 @@ For a stationary wallpaper, choose **Settle** in 2D or **Still** in 3D.
 
 Each display keeps a separate draft while the app is open. The display
 menu marks edited displays. **Revert** restores the selected display.
-If you change outputs or edit the wallpaper in Plasma, reload desktop
-settings from the display menu. Save any styles you want to keep first.
+If you change outputs or edit the wallpaper in Plasma, choose **Reload
+desktop settings** from the display menu. **Keep edits** restores drafts
+on their original displays. If an edited display is missing or its wallpaper
+changed, the reload stops with all drafts intact. Reconnect the display
+and retry, or save your styles before using **Discard edits**.
+
+If **Apply to all** stops partway through, the app reports how many
+displays Plasma confirmed. Reload with **Keep edits** to check each display
+and apply any remaining drafts individually.
 
 **Save preset…** saves just the current view's appearance, colors,
 forces and motion. Type a name and press **Enter**. Choose the same name
 to update a personal preset after confirmation. Presets are shared with
 Plasma's wallpaper settings and stored in
 `${XDG_CONFIG_HOME:-~/.config}/cerebrum/presets.json`.
+If another window updates a preset while you are confirming a change,
+choose **Refresh presets** to see the new version. Your preview stays
+as you edited it. Use a different name to save both versions.
 
 ## Check the graph
 
@@ -62,13 +75,18 @@ Plasma's wallpaper settings and stored in
 - **Missing connections.** Open **Observatory**. **Notes to check** lists
   the source notes when titles are visible. Unresolved references
   have no matching note. Ambiguous ones match several notes. Include a
-  folder in a wikilink, for example `[[Sky/Orion]]`, or use a relative
-  Markdown link such as `[chart](../Star%20Chart.md)`. Repeated links count
-  once per direction. Self-links and links in code or comments are ignored.
-- **Last good graph.** A read failed. Check the drive, file permissions
-  and UTF-8 encoding. The preview can recover as files change. Click
-  **Retry** to check again without clearing the graph. If the folder
-  moved, choose it again. **Reload vault** starts a new preview.
+  folder in a wikilink, such as `[[Sky/Orion]]`. Cerebrum looks for that
+  path from the vault root first, then checks for a unique path ending
+  in `Sky/Orion.md`. Use `[[/Sky/Orion]]` to require that exact location
+  or a relative Markdown link such as `[chart](../Star%20Chart.md)`.
+  Repeated links count once per direction. Self-links and links in code
+  or comments are ignored.
+- **Last good graph** or **Vault unavailable**. Check the drive, file
+  permissions and UTF-8 encoding. With names visible, the preview shows
+  the affected note when it can identify one. Fix the file or reconnect
+  the folder at the same location. The preview and wallpaper will retry
+  automatically. **Retry** checks immediately and keeps the last good
+  graph. If you moved the folder permanently, choose its new location.
 - **Preview only.** Applying requires a running KDE Plasma 6 session and
   the installed Cerebrum wallpaper. After installing, reload desktop settings.
   If the installer reports a changed renderer, sign out and back in.
@@ -81,6 +99,6 @@ to retry a scan. **Esc** closes an open panel, then the preview.
 ## Remove Cerebrum
 
 First choose another wallpaper on each display in Plasma. For a per-user
-installation run `python3 ./Cerebrum-0.4.0-x86_64.pyz --uninstall` or
+installation run `python3 ./Cerebrum-0.5.0-x86_64.pyz --uninstall` or
 `./kde/install.sh --uninstall` from the source tree. For the Arch package,
 run `sudo pacman -R cerebrum`. Your vault and personal presets stay in place.

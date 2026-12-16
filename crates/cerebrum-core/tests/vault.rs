@@ -122,6 +122,73 @@ fn nested_markdown_links_prefer_the_source_folder_while_wikilinks_use_the_root()
 }
 
 #[test]
+fn short_wikilinks_match_whole_folders_and_respect_explicit_paths() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write(
+        root,
+        "A.md",
+        "[[2024/Plan#Notes|prior]] [[2025/Plan]] [[2026/Plan]]
+        [[024/Plan]] [[/2024/Plan]] [[./2024/Plan]] [local](2024/Plan.md)",
+    );
+    for path in [
+        "2026/Plan.md",
+        "Archive/2024/Plan.md",
+        "Archive/2025/Plan.md",
+        "Work/2025/Plan.md",
+        "Work/2026/Plan.md",
+    ] {
+        write(root, path, "");
+    }
+    let graph = load_vault(root).unwrap();
+    let links: Vec<_> = graph
+        .links
+        .iter()
+        .map(|&(a, b)| (graph.notes[a].as_str(), graph.notes[b].as_str()))
+        .collect();
+    assert_eq!(
+        links,
+        [("A.md", "2026/Plan.md"), ("A.md", "Archive/2024/Plan.md")]
+    );
+    assert_eq!((graph.unresolved, graph.ambiguous), (4, 1));
+    assert_eq!(cerebrum_core::load_indexed_vault(root).unwrap().0, graph);
+}
+
+#[test]
+fn table_aliases_link_notes_and_email_autolinks_do_not() {
+    let dir = tempdir().unwrap();
+    write(
+        dir.path(),
+        "A.md",
+        r"| Name | Contact |
+|---|---|
+| [[B\|a label]] | <hello@example.org> |
+| ![[C.md\|embed]] | <missing@example.org> |",
+    );
+    for name in ["B.md", "C.md", "hello@example.org.md"] {
+        write(dir.path(), name, "");
+    }
+    let graph = load_vault(dir.path()).unwrap();
+    assert_eq!(graph.links, [(0, 1), (0, 2)]);
+    assert_eq!((graph.unresolved, graph.ambiguous), (0, 0));
+}
+
+#[test]
+fn escaped_comment_markers_do_not_hide_following_links() {
+    let dir = tempdir().unwrap();
+    write(dir.path(), "A.md", r"\%% [[B]] \%% [[C]] %% [[Missing]] %%");
+    write(dir.path(), "B.md", "");
+    write(dir.path(), "C.md", "");
+    let graph = load_vault(dir.path()).unwrap();
+    assert_eq!(graph.links, [(0, 1), (0, 2)]);
+    assert_eq!(graph.unresolved, 0);
+    assert_eq!(
+        cerebrum_core::load_indexed_vault(dir.path()).unwrap().0,
+        graph
+    );
+}
+
+#[test]
 fn relative_paths_unicode_and_encoded_names() {
     let dir = tempdir().unwrap();
     let root = dir.path();
@@ -187,11 +254,16 @@ fn never_descends_into_symlinks() {
 #[test]
 fn rejects_invalid_utf8_instead_of_returning_a_partial_snapshot() {
     let dir = tempdir().unwrap();
-    fs::write(dir.path().join("bad.md"), [0xff]).unwrap();
+    fs::create_dir(dir.path().join("Private")).unwrap();
+    fs::write(dir.path().join("Private/bad.md"), [0xff]).unwrap();
+    let error = load_vault(dir.path()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
     assert_eq!(
-        load_vault(dir.path()).unwrap_err().kind(),
-        std::io::ErrorKind::InvalidData
+        cerebrum_core::unreadable_note(&error),
+        Some("Private/bad.md")
     );
+    assert!(!error.to_string().contains("Private"));
+    assert!(!error.to_string().contains("bad.md"));
 }
 
 #[test]

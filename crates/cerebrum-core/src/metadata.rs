@@ -56,7 +56,16 @@ impl Reader {
                 let mut offset = range.start;
                 for (i, part) in text[range].split("%%").enumerate() {
                     if i > 0 {
-                        self.comment = !self.comment;
+                        // Markdown may put an escaping backslash in the
+                        // preceding event. Check the original source.
+                        let escapes = text[..offset]
+                            .bytes()
+                            .rev()
+                            .take_while(|&c| c == b'\\')
+                            .count();
+                        if escapes.is_multiple_of(2) {
+                            self.comment = !self.comment;
+                        }
                         offset += 2;
                     }
                     if indexed && !self.comment {

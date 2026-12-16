@@ -23,6 +23,7 @@ Rectangle {
     signal tuningForces()
     signal fitRequested()
     property string confirm: ""
+    property var confirmationTarget: null
     property string section: "appearance"
     readonly property bool editingForces: section === "forces" && !library.spatial
     readonly property bool editingColors: section === "colors"
@@ -31,7 +32,12 @@ Rectangle {
     property string colorProblem: ""
     property int noteCount: -1
     onSectionChanged: scrollToTop()
-    onConfirmChanged: if (confirm && scrollable) Qt.callLater(embedded ? scrollToTop : scrollToEnd)
+    onConfirmChanged: {
+        // Refreshing the library while the prompt is open must not change
+        // which version the user agreed to replace or delete.
+        confirmationTarget = confirm ? personal : null
+        if (confirm && scrollable) Qt.callLater(embedded ? scrollToTop : scrollToEnd)
+    }
     function scrollToTop() {
         const view = scroll.contentItem as Flickable
         if (view) view.contentY = 0
@@ -60,7 +66,7 @@ Rectangle {
         syncName()
     }
     readonly property string lookName: look.name
-    readonly property var personal: library.saved.find(p => p.name.toLowerCase() === nameField.text.trim().toLowerCase())
+    readonly property var personal: library.personalNamed(nameField.text)
     readonly property var original: library.choices.find(p => p.name === look.name)
     readonly property bool modified: !Styles.equal(look, original)
     implicitWidth: 352
@@ -608,8 +614,8 @@ Rectangle {
                         warning: true
                         enabled: !editor.library.busy
                         onClicked: {
-                            if (editor.confirm==="delete") editor.library.remove(nameField.text.trim())
-                            else editor.library.save(nameField.text,true)
+                            if (editor.confirm==="delete") editor.library.remove(nameField.text.trim(),editor.confirmationTarget)
+                            else editor.library.save(nameField.text,true,editor.confirmationTarget)
                             editor.confirm=""
                         }
                     }
@@ -620,6 +626,13 @@ Rectangle {
                     wrapMode: Text.Wrap
                     color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
                     text: editor.library.error || editor.library.warning || editor.library.message || (editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal && !editor.look.labelsAtFit && editor.look.labels > 0 ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                }
+                Action {
+                    objectName: "refreshPresets"
+                    visible: !!editor.library.error || !!editor.library.warning
+                    enabled: !editor.library.busy
+                    text: qsTr("Refresh presets")
+                    onClicked: { editor.confirm = ""; editor.library.refresh() }
                 }
             }
         }

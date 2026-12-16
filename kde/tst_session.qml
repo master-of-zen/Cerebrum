@@ -144,6 +144,13 @@ Item {
             console.info("SESSION_BAD_NOTE")
             tryCompare(scene, "failed", true)
             verify(scene.status.includes("UTF-8"))
+            compare(scene.unreadableNote,"")
+            scene.noteDetails = true
+            tryCompare(scene,"unreadableNote","AB.md")
+            scene.hideLabels = true
+            compare(scene.unreadableNote,"")
+            scene.hideLabels = false
+            tryCompare(scene,"unreadableNote","AB.md")
             compare(scene.count, 5)
             verify(before.equals(grabImage(scene)), "A bad edit keeps the last good graph")
             scene.retry()
@@ -154,14 +161,19 @@ Item {
             console.info("SESSION_FIX_NOTE")
             tryCompare(scene, "failed", false)
             compare(scene.status, "")
+            compare(scene.unreadableNote,"")
             verify(before.equals(grabImage(scene)), "Recovery preserves the existing layout")
             console.info("SESSION_BAD_NOTE")
             tryCompare(scene, "failed", true)
             scene.reload()
             tryVerify(() => scene.failed && scene.count === 0 && !scene.loading)
+            compare(scene.unreadableNote,"AB.md")
             console.info("SESSION_FIX_NOTE")
             tryCompare(scene, "count", 5)
             compare(scene.status, "")
+            compare(scene.unreadableNote,"")
+            verify(!scene.hasChanges && !scene.pulsing)
+            scene.noteDetails = false
             console.info("SESSION_CHECK_SOURCES")
             tryCompare(panel, "pages", 2)
             compare(panel.sources.length, 4)

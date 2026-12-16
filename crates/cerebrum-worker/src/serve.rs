@@ -6,20 +6,20 @@ use cerebrum_core::{
     load_indexed_vault,
     scene::{Scene, Transition},
 };
-use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use serde_json::json;
 use std::{
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
 };
 
 enum Message {
     Frame(String),
-    Change,
-    Loaded(Result<Refresh, io::ErrorKind>),
+    Change { reset_watch: bool },
+    Loaded(io::Result<Refresh>),
     Exit,
 }
 
@@ -36,17 +36,44 @@ struct NewLayout {
     recalled: bool,
 }
 
+fn refresh(root: &Path, previous: Option<&Scene>, memory: &Memory) -> io::Result<Refresh> {
+    let (graph, metadata) = load_indexed_vault(root)?;
+    let (unresolved, ambiguous) = (graph.unresolved, graph.ambiguous);
+    let changed =
+        previous.is_none_or(|old| graph.notes != old.graph.notes || graph.links != old.graph.links);
+    let layout = changed.then(|| {
+        let id = session::key(&graph);
+        let saved = if previous.is_some() {
+            memory.recall(id)
+        } else {
+            memory.join(root, id, graph.notes.len()).map(Arc::new)
+        };
+        Box::new(NewLayout {
+            scene: Scene::with_layout(graph, previous, saved.as_deref()),
+            id,
+            recalled: saved.is_some(),
+        })
+    });
+    Ok(Refresh {
+        metadata,
+        layout,
+        unresolved,
+        ambiguous,
+    })
+}
+
 #[derive(Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
-struct ColorRequest {
+struct DisplayRequest {
     setting: Coloring,
     legend: bool,
+    paths: bool,
 }
 
 #[derive(Default)]
 struct Colors {
     metadata: Vec<NoteMetadata>,
-    request: ColorRequest,
+    request: DisplayRequest,
     paint: Paint,
     changed: bool,
 }
@@ -68,12 +95,13 @@ impl Colors {
 
 #[derive(Default)]
 struct Changes {
+    paths: bool,
     shared: bool,
     recalled: bool,
     revision: u32,
     added: Vec<usize>,
     removed_colors: Vec<Option<u32>>,
-    issue: Option<&'static str>,
+    issue: Option<ReadIssue>,
     sources: Vec<(usize, usize, usize)>,
     report_changed: bool,
 }
@@ -89,51 +117,75 @@ fn sources(metadata: &[NoteMetadata]) -> Vec<(usize, usize, usize)> {
         .collect()
 }
 
-fn issue(kind: io::ErrorKind) -> &'static str {
-    match kind {
-        io::ErrorKind::InvalidData => "encoding",
-        io::ErrorKind::PermissionDenied => "permission",
-        io::ErrorKind::NotFound => "missing",
-        _ => "read",
+#[derive(PartialEq, Eq)]
+struct ReadIssue {
+    code: &'static str,
+    note: Option<String>,
+}
+
+impl From<io::Error> for ReadIssue {
+    fn from(error: io::Error) -> Self {
+        let code = match error.kind() {
+            io::ErrorKind::InvalidData => "encoding",
+            io::ErrorKind::PermissionDenied => "permission",
+            io::ErrorKind::NotFound => "missing",
+            _ => "read",
+        };
+        Self {
+            code,
+            note: cerebrum_core::unreadable_note(&error).map(str::to_owned),
+        }
     }
 }
 
 struct Inputs {
+    root: PathBuf,
     watcher: RecommendedWatcher,
+    watched: Option<std::fs::Metadata>,
+    check_at: Instant,
     events: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
 }
 
 fn inputs(root: &Path) -> io::Result<Inputs> {
-    if !root.symlink_metadata()?.is_dir() {
+    if root.symlink_metadata().is_ok_and(|meta| !meta.is_dir()) {
         return Err(io::Error::other("invalid vault directory"));
     }
     let (tx, rx) = mpsc::channel();
     let fs_tx = tx.clone();
-    let watched = root.to_path_buf();
-    let mut watcher = RecommendedWatcher::new(
+    let root = std::path::absolute(root)?;
+    let watched = root.clone();
+    let watcher = RecommendedWatcher::new(
         move |event: notify::Result<notify::Event>| {
-            if let Ok(e) = event
-                && (matches!(e.kind, EventKind::Access(_))
-                    || (!e.paths.is_empty()
-                        && e.paths.iter().all(|path| {
-                            path.strip_prefix(&watched).is_ok_and(|relative| {
-                                relative.components().any(|part| {
-                                    part.as_os_str().as_encoded_bytes().starts_with(b".")
+            let reset_watch = match event {
+                Ok(e) => {
+                    if matches!(e.kind, EventKind::Access(_))
+                        || (!e.paths.is_empty()
+                            && e.paths.iter().all(|path| {
+                                path.strip_prefix(&watched).is_ok_and(|relative| {
+                                    relative.components().any(|part| {
+                                        part.as_os_str().as_encoded_bytes().starts_with(b".")
+                                    })
                                 })
-                            })
-                        })))
-            {
-                return;
-            }
-            let _ = fs_tx.send(Message::Change);
+                            }))
+                    {
+                        return;
+                    }
+                    // A watch follows the old directory across a rename, even
+                    // if a replacement is in place by the time we rescan.
+                    e.need_rescan()
+                        || (matches!(
+                            e.kind,
+                            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                        ) && e.paths.contains(&watched))
+                }
+                Err(_) => true,
+            };
+            let _ = fs_tx.send(Message::Change { reset_watch });
         },
         Config::default().with_follow_symlinks(false),
     )
     .map_err(io::Error::other)?;
-    watcher
-        .watch(root, RecursiveMode::Recursive)
-        .map_err(io::Error::other)?;
     let events = tx.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -144,21 +196,80 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
         let _ = tx.send(Message::Exit);
     });
     Ok(Inputs {
+        root,
         watcher,
+        watched: None,
+        check_at: Instant::now(),
         events,
         rx,
     })
 }
 
 impl Inputs {
-    fn next(&self, deadline: Option<Instant>) -> Option<Message> {
-        match deadline {
-            Some(at) if Instant::now() >= at => None,
-            Some(at) => self
-                .rx
-                .recv_timeout(at.saturating_duration_since(Instant::now()))
-                .ok(),
-            None => self.rx.recv().ok(),
+    const CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
+    fn detach(&mut self) {
+        let _ = self.watcher.unwatch(&self.root);
+        self.watched = None;
+    }
+
+    fn attach(&mut self) -> io::Result<()> {
+        if self.watched.is_none() {
+            let directory = self.root.symlink_metadata()?;
+            if !directory.is_dir() {
+                return Err(io::Error::other("invalid vault directory"));
+            }
+            if let Err(error) = self.watcher.watch(&self.root, RecursiveMode::Recursive) {
+                // A recursive watch may have registered only part of the tree.
+                self.detach();
+                return Err(io::Error::other(error));
+            }
+            self.watched = Some(directory);
+            self.check_at = Instant::now() + Self::CHECK_INTERVAL;
+        }
+        Ok(())
+    }
+
+    // A wallpaper has no Retry button. Retry attachment without repeatedly
+    // cloning the last good graph or watching anything outside the vault.
+    fn reconnect_at(&self) -> Option<Instant> {
+        self.watched
+            .is_none()
+            .then(|| Instant::now() + Duration::from_secs(1))
+    }
+
+    fn next(&mut self, deadline: Option<Instant>) -> Option<Message> {
+        loop {
+            let check = self.watched.as_ref().map(|_| self.check_at);
+            let Some(wake) = deadline.into_iter().chain(check).min() else {
+                return self.rx.recv().ok();
+            };
+            let now = Instant::now();
+            if wake > now
+                && let Ok(message) = self.rx.recv_timeout(wake - now)
+            {
+                return Some(message);
+            }
+            if Some(wake) == deadline {
+                return None;
+            }
+            // Moving a parent or remounting a drive can leave an inotify
+            // watch attached to the old tree with no event on the vault.
+            // Check one directory entry, without enumerating any notes.
+            self.check_at = Instant::now() + Self::CHECK_INTERVAL;
+            let same = self.root.symlink_metadata().is_ok_and(|current| {
+                #[cfg(unix)]
+                if let Some(old) = &self.watched {
+                    use std::os::unix::fs::MetadataExt;
+                    return current.is_dir()
+                        && current.dev() == old.dev()
+                        && current.ino() == old.ino();
+                }
+                current.is_dir()
+            });
+            if !same {
+                return Some(Message::Change { reset_watch: true });
+            }
         }
     }
 }
@@ -166,29 +277,43 @@ impl Inputs {
 /// The settings panel needs counts, not a simulation or a list of notes.
 /// Reuse a single read-only index for successive queries until the panel closes.
 pub fn inspect(root: PathBuf) -> io::Result<()> {
-    let inputs = inputs(&root)?;
+    let mut inputs = inputs(&root)?;
     let mut index = None;
     let mut deadline = None;
-    let mut request = ColorRequest::default();
+    let mut request = DisplayRequest::default();
     let mut out = io::BufWriter::new(io::stdout().lock());
     loop {
-        match inputs.next(deadline) {
+        // Always answer an explicit request. While reconnecting, tell the
+        // panel only once when the last usable index becomes unavailable.
+        let report_failure = match inputs.next(deadline) {
             Some(Message::Exit) => return Ok(()),
-            Some(Message::Change) => {
+            Some(Message::Change { reset_watch }) => {
+                if reset_watch {
+                    inputs.detach();
+                }
                 deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
                 continue;
             }
             Some(Message::Frame(line)) => {
                 request = serde_json::from_str(&line).map_err(io::Error::other)?;
+                true
             }
             Some(Message::Loaded(_)) => unreachable!(),
             None => {
                 deadline = None;
-                index = None;
+                index.take().is_some()
             }
-        }
+        };
         if index.is_none() {
-            let (graph, metadata) = load_indexed_vault(&root)?;
+            let Ok((graph, metadata)) = inputs.attach().and_then(|_| load_indexed_vault(&root))
+            else {
+                deadline = inputs.reconnect_at();
+                if report_failure {
+                    writeln!(out, "{{\"count\":-1}}")?;
+                    out.flush()?;
+                }
+                continue;
+            };
             let mut degrees = vec![0; graph.notes.len()];
             for &(a, b) in &graph.links {
                 degrees[a] += 1;
@@ -214,23 +339,28 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     let mut changes = Changes::default();
     // A watchable folder can contain a temporarily unreadable note. Keep the
     // watcher alive so fixing it also recovers an already applied wallpaper.
-    let (graph, metadata) = load_indexed_vault(&root).unwrap_or_else(|error| {
-        changes.issue = Some(issue(error.kind()));
-        Default::default()
-    });
+    let memory = Memory::default();
+    let first = inputs.attach().and_then(|_| refresh(&root, None, &memory));
+    let mut initialized = first.is_ok();
+    let (mut scene, mut layout_id, metadata) = match first {
+        Ok(first) => {
+            let initial = first.layout.expect("initial scan builds a layout");
+            changes.shared = initial.recalled;
+            (initial.scene, initial.id, first.metadata)
+        }
+        Err(error) => {
+            changes.issue = Some(error.into());
+            let graph = Default::default();
+            let id = session::key(&graph);
+            (Scene::new(graph, None), id, Vec::new())
+        }
+    };
     changes.sources = sources(&metadata);
     let mut colors = Colors {
         metadata,
         ..Default::default()
     };
-    let memory = Memory::default();
-    let mut layout_id = session::key(&graph);
-    let mut scene = {
-        let initial = memory.join(&root, layout_id, graph.notes.len());
-        changes.shared = initial.is_some();
-        Scene::with_layout(graph, None, initial.as_ref())
-    };
-    let mut layout_dirty = true;
+    let mut layout_dirty = initialized;
     let mut topology = true;
     let mut last_step = Instant::now();
     let mut stirring = false;
@@ -240,22 +370,14 @@ pub fn run(root: PathBuf) -> io::Result<()> {
     let mut retry = false;
     let mut animation: Option<(Transition, Instant)> = None;
     const DURATION: Duration = Duration::from_millis(900);
-    let mut deadline = None;
+    let mut deadline = inputs.reconnect_at();
     let mut out = io::BufWriter::new(io::stdout().lock());
     loop {
         match inputs.next(deadline) {
             Some(Message::Exit) => return Ok(()),
             Some(Message::Frame(line)) if line == "rescan" => {
-                // A removed folder can lose its watch even after a drive is
-                // reconnected. Reattach it only to a real directory.
-                if changes.issue == Some("missing")
-                    && root.symlink_metadata().is_ok_and(|meta| meta.is_dir())
-                {
-                    let _ = inputs.watcher.unwatch(&root);
-                    inputs
-                        .watcher
-                        .watch(&root, RecursiveMode::Recursive)
-                        .map_err(io::Error::other)?;
+                if changes.issue.as_ref().is_some_and(|e| e.code == "missing") {
+                    inputs.detach();
                 }
                 retry = true;
                 dirty = true;
@@ -263,7 +385,10 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     deadline = Some(Instant::now());
                 }
             }
-            Some(Message::Change) => {
+            Some(Message::Change { reset_watch }) => {
+                if reset_watch {
+                    inputs.detach();
+                }
                 dirty = true;
                 if !loading {
                     deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
@@ -280,38 +405,16 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 }
                 dirty = false;
                 loading = true;
+                if let Err(error) = inputs.attach() {
+                    let _ = inputs.events.send(Message::Loaded(Err(error)));
+                    continue;
+                }
                 let root = root.clone();
-                let previous = scene.clone();
+                let previous = initialized.then(|| scene.clone());
                 let sender = inputs.events.clone();
                 let local = memory.clone();
                 thread::spawn(move || {
-                    let next = match load_indexed_vault(root) {
-                        Ok((graph, metadata)) => {
-                            let (unresolved, ambiguous) = (graph.unresolved, graph.ambiguous);
-                            let layout = (graph.notes != previous.graph.notes
-                                || graph.links != previous.graph.links)
-                                .then(|| {
-                                    let id = session::key(&graph);
-                                    let saved = local.recall(id);
-                                    Box::new(NewLayout {
-                                        scene: Scene::with_layout(
-                                            graph,
-                                            Some(&previous),
-                                            saved.as_deref(),
-                                        ),
-                                        id,
-                                        recalled: saved.is_some(),
-                                    })
-                                });
-                            Ok(Refresh {
-                                metadata,
-                                layout,
-                                unresolved,
-                                ambiguous,
-                            })
-                        }
-                        Err(error) => Err(error.kind()),
-                    };
+                    let next = refresh(&root, previous.as_ref(), &local);
                     let _ = sender.send(Message::Loaded(next));
                 });
             }
@@ -319,15 +422,17 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 loading = false;
                 if dirty {
                     deadline = Some(Instant::now() + Duration::from_millis(250));
+                } else {
+                    deadline = inputs.reconnect_at();
                 }
                 // A manual retry always gets a result, even if the same
                 // problem persists. Ordinary identical saves remain quiet.
                 let requested = !dirty && std::mem::take(&mut retry);
                 let refresh = match result {
                     Ok(refresh) => refresh,
-                    Err(kind) => {
-                        let reason = issue(kind);
-                        if requested || changes.issue != Some(reason) {
+                    Err(error) => {
+                        let reason = ReadIssue::from(error);
+                        if requested || changes.issue.as_ref() != Some(&reason) {
                             changes.issue = Some(reason);
                             changes.report_changed = true;
                             out.write_all(&0u32.to_le_bytes())?;
@@ -349,19 +454,26 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     layout_id = next.id;
                     layout_dirty = true;
                     let old = std::mem::replace(&mut scene, next.scene);
-                    let transition = Transition::new(old, &mut scene);
-                    // A disappearing note no longer has an entry in the new
-                    // index. Retain its last tint while the old dot shrinks.
-                    changes.removed_colors.clear();
-                    if !colors.paint.colors.is_empty() {
-                        changes
-                            .removed_colors
-                            .extend(transition.removed.iter().map(|&i| colors.paint.colors[i]));
+                    if initialized {
+                        let transition = Transition::new(old, &mut scene);
+                        // A disappearing note no longer has an entry in the new
+                        // index. Retain its last tint while the old dot shrinks.
+                        changes.removed_colors.clear();
+                        if !colors.paint.colors.is_empty() {
+                            changes
+                                .removed_colors
+                                .extend(transition.removed.iter().map(|&i| colors.paint.colors[i]));
+                        }
+                        changes.recalled = next.recalled;
+                        changes.revision = changes.revision.wrapping_add(1);
+                        changes.added.clone_from(&transition.added_links);
+                        animation = Some((transition, Instant::now()));
+                    } else {
+                        // The first readable snapshot is a baseline, even if
+                        // startup failed. None of its links are new activity.
+                        initialized = true;
+                        changes.shared = next.recalled;
                     }
-                    changes.recalled = next.recalled;
-                    changes.revision = changes.revision.wrapping_add(1);
-                    changes.added.clone_from(&transition.added_links);
-                    animation = Some((transition, Instant::now()));
                     topology = true;
                 }
                 if attributes_changed || layout_changed {
@@ -378,6 +490,10 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                 // The regular numeric frame format never includes rule text.
                 if let Some(request) = line.strip_prefix("colors ") {
                     colors.request = serde_json::from_str(request).unwrap_or_default();
+                    if changes.paths != colors.request.paths {
+                        changes.paths = colors.request.paths;
+                        topology = true;
+                    }
                     colors.update(&scene);
                     continue;
                 }
@@ -524,21 +640,36 @@ fn send(
     {
         packet["report"] = json!({
             "unresolved":scene.graph.unresolved, "ambiguous":scene.graph.ambiguous,
-            "issue":changes.issue, "sources":changes.sources
+            "issue":changes.issue.as_ref().map(|e| e.code), "sources":changes.sources
         });
+        if changes.paths
+            && let Some(note) = changes.issue.as_ref().and_then(|e| e.note.as_ref())
+        {
+            packet["unreadableNote"] = json!(note);
+        }
     }
     if let Some(paint) = paint {
         packet["paint"] = json!(paint);
     }
     if topology {
+        // Only a preview with visible names requests vault-relative filenames.
+        // The wallpaper and private previews continue to receive short titles.
+        if changes.paths {
+            packet["paths"] = true.into();
+        }
         let nodes: Vec<_> = scene
             .graph
             .notes
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                let file = name.rsplit('/').next().unwrap();
-                json!([&file[..file.len() - 3], scene.radius(i), scene.degrees[i]])
+                let title = if changes.paths {
+                    name.as_str()
+                } else {
+                    let file = name.rsplit('/').next().unwrap();
+                    &file[..file.len() - 3]
+                };
+                json!([title, scene.radius(i), scene.degrees[i]])
             })
             .collect();
         packet["nodes"] = json!(nodes);

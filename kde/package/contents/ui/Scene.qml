@@ -8,6 +8,7 @@ Rectangle {
     property string vault: ""
     property bool interactive: false
     property bool allowDrag: false
+    property bool noteDetails: false
     property bool drift: motion === 0
     readonly property bool galaxy: !spatial && motion === 1
     property bool spatial: false
@@ -84,6 +85,7 @@ Rectangle {
     }
     function findNotes(text, step = 0) { graph.findNotes(text, step) }
     readonly property alias status: graph.status
+    readonly property alias unreadableNote: graph.unreadableNote
     readonly property alias loading: graph.loading
     readonly property alias retrying: graph.retrying
     readonly property alias failed: graph.failed
@@ -153,7 +155,8 @@ Rectangle {
         id: graph
         objectName: "graph"
         pulseEnabled: scene.pulseLinks && !scene.paused && scene.visible
-        colorRequest: ({setting: scene.coloring, legend: scene.showColorLegend && scene.labelLimit > 0})
+        colorRequest: ({setting: scene.coloring, legend: scene.showColorLegend && scene.labelLimit > 0,
+                        paths: scene.noteDetails && scene.labelLimit > 0})
         backgroundColor: scene.color
         minimal: scene.minimal
         hoverLabelOnly: scene.minimal && scene.labelFade === 0
@@ -192,7 +195,10 @@ Rectangle {
         width: Math.max(1, Math.min(scene.width - 30, 440))
         wrapMode: Text.Wrap
         horizontalAlignment: Text.AlignHCenter
-        text: graph.status
+        text: graph.status + (scene.unreadableNote ? "\n" + scene.unreadableNote : "")
+        textFormat: Text.PlainText
+        maximumLineCount: 4
+        elide: Text.ElideRight
         color: scene.light ? "#30353c" : "#bfccdb"
         font.pixelSize: 15
     }

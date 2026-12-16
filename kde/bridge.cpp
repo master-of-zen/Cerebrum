@@ -40,9 +40,13 @@ QColor pulseTint(QColor base, QColor tint, double weight) {
 void GraphItem::matchTitles(const QString &previous) {
   matches.clear();
   if (!query.isEmpty()) {
+    const bool byPath =
+        query.contains('/') || query.endsWith(".md", Qt::CaseInsensitive);
     for (int i = 0; i < liveCount; ++i) {
-      if (nodes[i].label.contains(query, Qt::CaseInsensitive)) {
-        if (!previous.isEmpty() && nodes[i].label == previous)
+      const auto &node = nodes[i];
+      const auto &text = byPath ? node.title() : node.label;
+      if (text.contains(query, Qt::CaseInsensitive)) {
+        if (!previous.isEmpty() && node.title() == previous)
           currentMatch = matches.size();
         matches.append(i);
       }
@@ -87,6 +91,7 @@ void GraphItem::stop() {
 }
 
 void GraphItem::fail() {
+  failedNote.clear();
   const QFileInfo root(worker->arguments().value(1));
   if (worker->error() == QProcess::FailedToStart)
     problem = tr("Could not start the graph worker. Reinstall Cerebrum.");
@@ -170,12 +175,22 @@ bool GraphItem::decode(const QByteArray &bytes) {
     if (bytes.size() != 12 + length + stride * records.size() || focus < -1 ||
         focus >= records.size())
       return false;
+    const bool paths = meta["paths"].toBool();
     for (auto n : records) {
       auto a = n.toArray();
       if (a.size() != 3)
         return false;
-      next.append(
-          GraphNode{a[0].toString(), float(a[1].toDouble()), a[2].toInt(), {}});
+      const auto name = a[0].toString();
+      // Removed nodes have no name while fading out.
+      auto label = name;
+      if (paths && next.size() < nextCount) {
+        label = name.section('/', -1);
+        if (!label.endsWith(".md", Qt::CaseInsensitive))
+          return false;
+        label.chop(3);
+      }
+      next.append(GraphNode{label, paths ? name : QString(),
+                            float(a[1].toDouble()), a[2].toInt(), {}});
     }
     for (int i = 0; i < next.size(); i++) {
       auto &n = next[i];
@@ -227,7 +242,7 @@ bool GraphItem::decode(const QByteArray &bytes) {
     added.swap(newLinks);
     endpoints.swap(newEndpoints);
     const auto previousMatch =
-        matches.isEmpty() ? QString() : nodes[matches[currentMatch]].label;
+        matches.isEmpty() ? QString() : nodes[matches[currentMatch]].title();
     nodes.swap(next);
     links.swap(edges);
     if (!query.isEmpty())
@@ -287,16 +302,21 @@ bool GraphItem::decode(const QByteArray &bytes) {
     unresolved = summary["unresolved"].toInt();
     ambiguous = summary["ambiguous"].toInt();
     sources = summary["sources"].toArray();
+    failedNote = meta["unreadableNote"].toString();
     const auto issue = summary["issue"].toString();
     if (issue == "encoding")
-      problem = tr("Could not read a note. Check that all .md files and "
-                   "filenames use UTF-8.");
+      problem = failedNote.isEmpty()
+                    ? tr("Could not read a note. Check that all .md files and "
+                         "filenames use UTF-8.")
+                    : tr("Could not read this note. Save it as UTF-8.");
     else if (issue == "permission")
       problem = tr("Could not read the vault. Check permissions on the "
                    "folder and its notes.");
     else if (issue == "missing")
-      problem = tr("Could not find the folder or a note. Check the location "
-                   "and try again.");
+      problem = failedNote.isEmpty()
+                    ? tr("Could not find the folder. Check its location or "
+                         "reconnect the drive. Cerebrum will retry automatically.")
+                    : tr("Could not find this note. Check whether it moved.");
     else if (!issue.isEmpty())
       problem =
           tr("Could not read the folder or its Markdown files. Try again.");
@@ -376,6 +396,7 @@ void GraphItem::start(QString path) {
   awaitingFirstFrame = true;
   rescanPending = false;
   problem.clear();
+  failedNote.clear();
   emit sessionChanged();
   update();
   cachedLabels = makeLabels();
@@ -427,7 +448,7 @@ QVariantList GraphItem::referenceSources() const {
     const auto item = entry.toArray();
     const int index = item.at(0).toInt(-1);
     if (index >= 0 && index < liveCount)
-      result.append(QVariantMap{{"title", nodes[index].label},
+      result.append(QVariantMap{{"title", nodes[index].title()},
                                 {"unresolved", item.at(1).toInt()},
                                 {"ambiguous", item.at(2).toInt()}});
   }
@@ -440,8 +461,8 @@ QVariantList GraphItem::recentLinks() const {
     return result;
   for (int j : added) {
     const auto &edge = links[j];
-    result.append(QVariantMap{{"source", nodes[edge.a].label},
-                              {"target", nodes[edge.b].label}});
+    result.append(QVariantMap{{"source", nodes[edge.a].title()},
+                              {"target", nodes[edge.b].title()}});
     if (result.size() == 4)
       break;
   }
@@ -479,6 +500,7 @@ QVariantMap GraphItem::match() const {
   return {{"count", matches.size()},
           {"number", currentMatch + 1},
           {"title", node.label},
+          {"path", node.title()},
           {"links", node.degree}};
 }
 

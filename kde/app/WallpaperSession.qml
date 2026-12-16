@@ -21,6 +21,8 @@ QtObject {
     property bool applying: false
     property bool applyAll: false
     property bool stale: false
+    property bool keepingEdits: false
+    property bool outputsChangedDuringRequest: false
     property string problem: ""
     readonly property var display: displays[index] ?? null
     readonly property bool ready: !!display && desktop.installed && !desktop.busy && !stale
@@ -70,10 +72,11 @@ QtObject {
         const saved = original[index] ?? offlineOriginal
         if (saved) load(saved)
     }
-    function refresh() {
+    function refresh(keep = false) {
         if (desktop.busy) return
         problem = ""
         applying = false
+        keepingEdits = keep
         desktop.refresh()
     }
     function apply(all) {
@@ -87,46 +90,83 @@ QtObject {
         if (!s) return qsTr("Preview only")
         return qsTr("Display %1").arg(s.screen + 1) + (s.connector ? "  ·  " + s.connector : "")
     }
+    function recordApplied(screens, amount) {
+        // Apply to all writes in screen order and stops on the first failure.
+        // Only advance the baseline for writes Plasma has already verified.
+        const originals = original.slice()
+        const updated = displays.slice()
+        for (let n = 0; n < amount; ++n) {
+            const i = applyAll ? n : index
+            updated[i] = screens[i]
+            originals[i] = fromDesktop(screens[i].config)
+            drafts[i] = originals[i]
+        }
+        original = originals
+        displays = updated
+        if (!applyAll || index < amount) {
+            // Use Plasma's normalized color groups for the selected display.
+            library.flat = original[index].flat
+            library.space = original[index].space
+        }
+    }
     function loaded(screens, error, amount) {
         const wasApplying = applying
+        const keep = keepingEdits
+        keepingEdits = false
         applying = false
+        if (wasApplying && amount) recordApplied(screens, amount)
+        if (outputsChangedDuringRequest) {
+            outputsChangedDuringRequest = false
+            stale = true
+            error = qsTr("Displays changed during the request. Reload to check the connected displays.")
+        }
         if (error) {
             if (!started) {
                 if (useStartupVault) vault = startupVault
                 offlineOriginal = draft
             }
             started = true
-            problem = (amount ? qsTr("Applied to %1 displays. ").arg(amount) : "") + error
+            problem = (amount === 1 ? qsTr("Applied to 1 display. ")
+                     : amount ? qsTr("Applied to %1 displays. ").arg(amount) : "") + error
             if (!wasApplying || amount || screens.length) stale = true
             return
         }
         problem = ""
         stale = false
         if (wasApplying) {
-            const originals = original.slice()
-            const updated = displays.slice()
-            for (let i = 0; i < screens.length; ++i) {
-                if (!applyAll && i !== index) continue
-                updated[i] = screens[i]
-                originals[i] = fromDesktop(screens[i].config)
-                drafts[i] = originals[i]
-            }
-            original = originals
-            displays = updated
-            // Use the values confirmed by Plasma, including normalized color groups.
-            library.flat = original[index].flat
-            library.space = original[index].space
             applied(amount)
             return
         }
-        const oldId = display?.id
+        const preferred = screens.findIndex(s => s.config !== undefined)
+        const previous = screens.findIndex(s => s.id === display?.id && s.activity === display?.activity)
+        const selected = previous >= 0 ? previous : Math.max(0, preferred)
+        const saved = screens.map(s => fromDesktop(s.config))
+        const next = saved.slice()
+        if (keep && !display) {
+            // A preview made before connecting to Plasma has no target yet.
+            next[selected] = draft
+        } else if (keep) {
+            // Validate every edited target before replacing any local state.
+            // Screen numbers can change across a disconnect or rearrangement.
+            for (let i = 0; i < displays.length; ++i) {
+                if (!changedAt(i)) continue
+                const old = displays[i]
+                const target = screens.findIndex(s => s.id === old.id && s.activity === old.activity
+                    && (!s.connector || !old.connector || s.connector === old.connector))
+                if (target < 0 || old.plugin !== screens[target].plugin
+                        || !Styles.equal(original[i], saved[target])) {
+                    stale = true
+                    problem = qsTr("%1 changed or disconnected. Your edits are still here. Reconnect the display or save your style before discarding edits.").arg(label(old))
+                    return
+                }
+                next[target] = i === index ? draft : drafts[i]
+            }
+        }
         displays = screens
-        const preferred = displays.findIndex(s => s.config !== undefined)
-        const previous = displays.findIndex(s => s.id === oldId)
-        index = previous >= 0 ? previous : Math.max(0, preferred)
-        original = displays.map(s => fromDesktop(s.config))
-        drafts = original.slice()
-        const settings = original[index] ?? fromDesktop(null)
+        index = selected
+        original = saved
+        drafts = next
+        const settings = drafts[index] ?? fromDesktop(null)
         load(!started && useStartupVault ? Object.assign({}, settings, {vault:startupVault}) : settings)
         started = true
         if (!desktop.installed) problem = qsTr("Install the Cerebrum wallpaper to enable Apply.")
@@ -135,6 +175,7 @@ QtObject {
         target: session.desktop
         function onFinished(screens, error, amount) { session.loaded(screens, error, amount) }
         function onOutputsChanged() {
+            if (session.desktop.busy) session.outputsChangedDuringRequest = true
             session.stale = true
             session.problem = qsTr("Displays changed. Reload to choose a connected display.")
         }

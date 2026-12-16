@@ -5,7 +5,7 @@
     "Name": "Cerebrum",
     "Description": "A live graph of connections in a local Markdown vault",
     "Icon": "preferences-desktop-wallpaper",
-    "Version": "0.4.0",
+    "Version": "0.5.0",
     "License": "AGPL-3.0",
     "Website": "https://github.com/master-of-zen/Cerebrum"
   }

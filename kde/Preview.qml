@@ -56,6 +56,7 @@ Window {
         skySize: Qt.size(preview.width, preview.height)
         interactive: true
         allowDrag: true
+        noteDetails: true
         style: styles.current
         showColorLegend: editor.visible && editor.editingColors
         hideLabels: Qt.application.arguments.includes("--no-labels")
@@ -107,6 +108,10 @@ Window {
             color: "#ffdcc5"
             wrapMode: Text.Wrap
             text: qsTr("Showing the last good graph. %1 Press Ctrl+R to retry.").arg(scene.status)
+                + (scene.unreadableNote ? "\n" + scene.unreadableNote : "")
+            textFormat: Text.PlainText
+            maximumLineCount: 5
+            elide: Text.ElideRight
         }
     }
     Shortcut { sequence: "Ctrl+R"; onActivated: scene.retry() }

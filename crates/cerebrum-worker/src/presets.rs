@@ -21,8 +21,16 @@ struct Library {
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 enum Command {
     List,
-    Save { preset: Preset, replace: bool },
-    Delete { name: String, spatial: bool },
+    Save {
+        preset: Preset,
+        replace: bool,
+        expected: Option<Box<Preset>>,
+    },
+    Delete {
+        name: String,
+        spatial: bool,
+        expected: Option<Preset>,
+    },
 }
 
 fn config() -> Result<PathBuf, String> {
@@ -109,10 +117,26 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
         }
         Err(error) => return Err(error),
     };
+    // The file lock serializes writes, but a second editor may have changed
+    // this specific preset since the first editor showed its confirmation.
+    // Older clients don't send a snapshot. Keep their commands readable.
+    const REMOVED: &str = "This preset no longer exists. Refresh presets before trying again.";
     let items = &mut library.personal;
+    let check = |current: &Preset, expected: Option<&Preset>| {
+        if expected.is_some_and(|value| value != current) {
+            return Err(
+                "This preset changed in another window. Refresh presets before trying again.",
+            );
+        }
+        Ok(())
+    };
     match command {
         Command::List => {}
-        Command::Save { preset, replace } => {
+        Command::Save {
+            preset,
+            replace,
+            expected,
+        } => {
             preset.validate()?;
             if builtins
                 .iter()
@@ -124,19 +148,25 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
                 .iter()
                 .position(|p| p.matches(&preset.name, preset.spatial));
             match (slot, replace) {
-                (Some(i), true) => items[i] = preset,
-                (None, false) => items.push(preset),
-                (None, true) => {
-                    return Err("This preset no longer exists. Refresh the library.".into());
+                (Some(i), true) => {
+                    check(&items[i], expected.as_deref())?;
+                    items[i] = preset;
                 }
+                (None, false) => items.push(preset),
+                (None, true) => return Err(REMOVED.into()),
                 (Some(_), false) => return Err("That name is already in use.".into()),
             }
         }
-        Command::Delete { name, spatial } => {
+        Command::Delete {
+            name,
+            spatial,
+            expected,
+        } => {
             let i = items
                 .iter()
                 .position(|p| p.matches(&name, spatial))
-                .ok_or("Personal preset not found.")?;
+                .ok_or(REMOVED)?;
+            check(&items[i], expected.as_ref())?;
             items.remove(i);
         }
     }
@@ -152,7 +182,8 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
 }
 
 pub fn run() -> Result<(), String> {
-    let request = serde_json::from_reader(io::stdin().lock().take(65536))
+    // An update can contain two complete styles including 32 Unicode queries each.
+    let request = serde_json::from_reader(io::stdin().lock().take(131072))
         .map_err(|_| "Invalid preset request.")?;
     let result = execute(&config()?, request)?;
     serde_json::to_writer(io::stdout().lock(), &result).map_err(|e| e.to_string())
@@ -192,6 +223,7 @@ mod tests {
             Command::Save {
                 preset,
                 replace: false,
+                expected: None,
             },
         )
         .unwrap();
@@ -204,7 +236,8 @@ mod tests {
                 dir.path(),
                 Command::Save {
                     preset,
-                    replace: true
+                    replace: true,
+                    expected: None,
                 }
             )
             .is_err()
@@ -218,7 +251,16 @@ mod tests {
     fn names_are_independent_by_mode_and_builtins_are_protected() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = example();
-        let save = |preset: Preset, replace| execute(dir.path(), Command::Save { preset, replace });
+        let save = |preset: Preset, replace| {
+            execute(
+                dir.path(),
+                Command::Save {
+                    preset,
+                    replace,
+                    expected: None,
+                },
+            )
+        };
         let first = save(p.clone(), false).unwrap();
         assert_eq!(first["builtins"].as_array().unwrap().len(), 7);
         p.name = "MY DAYLIGHT".into();
@@ -237,6 +279,7 @@ mod tests {
             Command::Delete {
                 name: "my daylight".into(),
                 spatial: true,
+                expected: Some(p.clone()),
             },
         )
         .unwrap();
@@ -277,6 +320,7 @@ mod tests {
             Command::Save {
                 preset,
                 replace: true,
+                expected: None,
             },
         )
         .unwrap();
@@ -316,7 +360,8 @@ mod tests {
                 dir.path(),
                 Command::Save {
                     preset: example(),
-                    replace: false
+                    replace: false,
+                    expected: None,
                 }
             )
             .is_err()
@@ -340,7 +385,8 @@ mod tests {
                 dir.path(),
                 Command::Delete {
                     name: other.name,
-                    spatial: false
+                    spatial: false,
+                    expected: None,
                 }
             )
             .is_err()

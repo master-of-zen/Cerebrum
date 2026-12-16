@@ -73,6 +73,7 @@ def test_installer(root):
         assert (app / "App.qml").is_file() and icon.is_file()
         assert (app / "USAGE.md").read_bytes() == (ROOT / "kde/USAGE.md").read_bytes()
         assert (app / "NoteFinder.qml").is_file() and (app / "PreviewHelp.qml").is_file()
+        assert (app / "NotePath.qml").is_file()
         assert (plugin / "contents/ui/HexField.qml").is_file()
         assert "50%%" in entry.read_text()
         native = plugin / "contents/ui/native"

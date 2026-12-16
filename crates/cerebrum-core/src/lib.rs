@@ -5,7 +5,7 @@ mod metadata;
 
 pub use metadata::NoteMetadata;
 use pulldown_cmark::{Options, Parser};
-use std::{fs, io, path::Path};
+use std::{fmt, fs, io, path::Path};
 use walkdir::WalkDir;
 
 /// A deterministic snapshot. Indices are local to this scan. Use paths across scans.
@@ -19,6 +19,29 @@ pub struct Graph {
     pub unresolved: usize,
     /// Number of references with multiple possible destinations.
     pub ambiguous: usize,
+}
+
+// Default error messages (including the scanner's stderr) must not reveal
+// filenames. A local editor can explicitly ask for the affected note.
+#[derive(Debug)]
+struct NoteReadError {
+    number: usize,
+    path: String,
+    error: io::Error,
+}
+
+impl fmt::Display for NoteReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "reading note {}: {}", self.number, self.error)
+    }
+}
+
+impl std::error::Error for NoteReadError {}
+
+/// The vault-relative name, if this scan failed while reading a specific note.
+pub fn unreadable_note(error: &io::Error) -> Option<&str> {
+    let failure = error.get_ref()?.downcast_ref::<NoteReadError>()?;
+    Some(&failure.path)
 }
 
 /// Read visible Markdown files without following symbolic links inside the vault.
@@ -78,8 +101,15 @@ fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata
         buffer.clear();
         fs::File::open(root.join(name))
             .and_then(|mut file| file.read_to_string(&mut buffer))
-            .map_err(|err| {
-                io::Error::new(err.kind(), format!("reading note {}: {err}", source + 1))
+            .map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    NoteReadError {
+                        number: source + 1,
+                        path: name.clone(),
+                        error,
+                    },
+                )
             })?;
         let text = buffer.strip_prefix('\u{feff}').unwrap_or(&buffer);
         let mut note = metadata::Reader::default();

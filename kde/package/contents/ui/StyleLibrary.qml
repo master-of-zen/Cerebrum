@@ -40,16 +40,31 @@ QtObject {
         backend.request(command)
     }
     function refresh() { request({action:"list"}) }
-    function save(name,replace) {
+    function personalNamed(name) {
+        return saved.find(p => p.name.toLowerCase() === name.trim().toLowerCase())
+    }
+    function save(name,replace,expected = null) {
         if (busy) return
+        if (replace && !expected) expected = personalNamed(name)
+        if (replace && !expected) {
+            error = qsTr("This preset no longer exists. Refresh presets before trying again.")
+            return
+        }
         savingSource = current
         const preset = Object.assign({},current,{name:name.trim()})
         // A blank row is a placeholder until a query is entered.
         const groups = current.coloring.groups.filter(row => row.query.trim())
         preset.coloring = Object.assign({},current.coloring,{groups:groups})
-        request({action:"save",preset:preset,replace:replace})
+        request({action:"save",preset:preset,replace:replace,expected:expected})
     }
-    function remove(name) { request({action:"delete",name:name,spatial:spatial}) }
+    function remove(name,expected = null) {
+        if (!expected) expected = personalNamed(name)
+        if (!expected) {
+            error = qsTr("This preset no longer exists. Refresh presets before trying again.")
+            return
+        }
+        request({action:"delete",name:name,spatial:spatial,expected:expected})
+    }
     property Native.PresetIO backend: Native.PresetIO {
         onFinished: (result,problem) => {
             const command = library.pending

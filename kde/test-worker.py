@@ -39,8 +39,8 @@ def settled(options=""):
     return meta, points
 
 
-def colors(setting, legend=False):
-    command = json.dumps({"setting": setting, "legend": legend})
+def colors(setting, legend=False, paths=False):
+    command = json.dumps({"setting": setting, "legend": legend, "paths": paths})
     worker.stdin.write(f"colors {command}\n".encode())
 
 
@@ -82,6 +82,14 @@ with tempfile.TemporaryDirectory() as folder:
             assert read(4) == bytes(4)
             assert frame() == ({"report": dict(report, issue="encoding")}, positions, 0)
             assert frame() == (None, positions, 0)
+            colors({}, paths=True)
+            meta, points, phase = frame()
+            assert points == positions and not phase
+            assert meta["unreadableNote"] == "A.md" and meta["nodes"][0][0] == "A.md"
+            assert meta["report"] == dict(report, issue="encoding")
+            colors({})
+            meta, _, _ = frame()
+            assert "unreadableNote" not in meta and meta["nodes"][0][0] == "A"
             (root/"A.md").write_text("[[B]] [[Missing private title]]")
             assert read(4) == bytes(4)
             assert frame() == ({"report": report}, positions, 0)
@@ -184,4 +192,83 @@ with tempfile.TemporaryDirectory() as folder:
         finally:
             if worker.poll() is None:
                 worker.kill()
-print("Worker transitions, color-only updates, edit bursts, read-error recovery, idle wake and EOF passed")
+
+# Editors and sync tools can replace the whole directory before the debounce
+# expires. A successful first scan of its replacement does not prove it is live.
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)/"notes"
+    root.mkdir()
+    (root/"Old.md").write_text("")
+    with subprocess.Popen(["target/release/cerebrum-worker", "serve", root],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        assert frame()[0]["nodes"][0][0] == "Old"
+        root.rename(root.with_name("moved"))
+        root.mkdir()
+        (root/"New.md").write_text("")
+        assert read(4) == bytes(4)
+        assert frame()[0]["nodes"][0][0] == "New"
+        (root/"Extra.md").write_text("[[New]]")
+        assert read(4) == bytes(4)
+        assert frame()[0]["links"] == [[0, 1]]
+        root.rename(root.with_name("removed"))
+        assert read(4) == bytes(4)
+        assert frame()[0]["report"]["issue"] == "missing"
+        # No manual Retry is available on an applied wallpaper.
+        root.mkdir()
+        (root/"Returned.md").write_text("")
+        assert read(4) == bytes(4)
+        meta = frame()[0]
+        assert meta["report"]["issue"] is None and meta["nodes"][0][0] == "Returned"
+
+    root = Path(folder)/"offline"
+    with subprocess.Popen(["target/release/cerebrum-worker", "serve", root],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        assert frame()[0]["report"]["issue"] == "missing"
+        root.mkdir()
+        (root/"Later.md").write_text("[[Other]]")
+        (root/"Other.md").write_text("")
+        assert read(4) == bytes(4)
+        meta, _, phase = frame()
+        assert meta["links"] == [[0, 1]]
+        assert "revision" not in meta and not phase, "first good scan is not a link edit"
+
+    # Moving a parent may not emit a notification on the vault itself.
+    drive = Path(folder)/"drive"
+    root = drive/"vault"
+    root.mkdir(parents=True)
+    (root/"Before.md").touch()
+    with subprocess.Popen(["target/release/cerebrum-worker", "serve", root],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        assert frame()[0]["nodes"][0][0] == "Before"
+        drive.rename(Path(folder)/"old-drive")
+        assert read(4) == bytes(4)
+        assert frame()[0]["report"]["issue"] == "missing"
+        root.mkdir(parents=True)
+        (root/"After.md").touch()
+        assert read(4) == bytes(4)
+        assert frame()[0]["nodes"][0][0] == "After"
+        (root/"More.md").write_text("[[After]]")
+        assert read(4) == bytes(4)
+        assert frame()[0]["links"] == [[1, 0]]
+
+    # Plasma's color editor should also recover while the panel stays open.
+    with subprocess.Popen(["target/release/cerebrum-worker", "colors", root],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        def count():
+            assert select.select([worker.stdout], [], [], 5)[0], "color inspector timed out"
+            return json.loads(worker.stdout.readline())["count"]
+
+        worker.stdin.write(b"{}\n")
+        worker.stdin.flush()
+        assert count() == 2
+        (root/"After.md").write_bytes(b"\xff")
+        assert count() == -1
+        (root/"After.md").write_text("")
+        assert count() == 2
+        root.rename(drive/"offline")
+        assert count() == -1
+        assert not select.select([worker.stdout], [], [], 1.3)[0], "duplicate offline status"
+        (drive/"offline").rename(root)
+        assert count() == 2
+
+print("Worker transitions, color updates, edit bursts, read recovery, vault replacement, idle wake and EOF passed")

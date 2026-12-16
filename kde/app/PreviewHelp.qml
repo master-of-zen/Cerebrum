@@ -52,7 +52,7 @@ C.Popup {
             Repeater {
                 model: [
                     [qsTr("Open folder"), "Ctrl+O"],
-                    [qsTr("Find a note by title"), "Ctrl+F"],
+                    [qsTr("Find a note by title or path"), "Ctrl+F"],
                     [qsTr("Save the current style as a preset"), "Ctrl+S"],
                     [qsTr("Switch between 2D and 3D"), "2 / 3"],
                     [qsTr("Pause or resume preview"), qsTr("Space")],

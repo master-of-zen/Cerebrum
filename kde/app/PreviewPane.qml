@@ -52,6 +52,7 @@ Rectangle {
         showStatus: false
         interactive: true
         allowDrag: true
+        noteDetails: true
         pulseLinks: pane.session.pulseLinks
         vault: pane.session.vault
         style: pane.session.library.current
@@ -220,6 +221,13 @@ Rectangle {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
         }
+        NotePath {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            horizontalAlignment: Text.AlignHCenter
+            color: pane.textColor
+            text: scene.unreadableNote
+        }
         RowLayout {
             visible: !scene.loading && !pane.expanded
             Layout.alignment: Qt.AlignHCenter
@@ -258,12 +266,23 @@ Rectangle {
             width: parent.width - 24
             spacing: 10
             Glyph { name: "alert"; ink: "#ffbb94" }
-            Text {
+            ColumnLayout {
                 Layout.fillWidth: true
-                text: scene.status
-                color: "#ffdcc5"
-                font.pixelSize: 13
-                wrapMode: Text.Wrap
+                Layout.minimumWidth: 0
+                spacing: 4
+                Text {
+                    Layout.fillWidth: true
+                    text: scene.status
+                    color: "#ffdcc5"
+                    font.pixelSize: 13
+                    wrapMode: Text.Wrap
+                }
+                NotePath {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    text: scene.unreadableNote
+                    color: "#fff2e6"
+                }
             }
             StudioButton {
                 objectName: "retryScan"
