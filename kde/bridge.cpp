@@ -723,24 +723,29 @@ QSGNode *GraphItem::updatePaintNode(QSGNode *root, UpdatePaintNodeData *) {
     delete root;
     return nullptr;
   }
-  auto previous = static_cast<SceneRoot *>(root);
-  if (previous && (previous->space != spatial ||
-                   (spatial && (previous->background != backgroundColor ||
-                                previous->accent != accent)))) {
+  if (root && static_cast<SceneRoot *>(root)->space != spatial) {
     delete root;
     root = nullptr;
   }
+  if (!root)
+    root = new SceneRoot(spatial);
   if (!spatial) {
-    if (!root)
-      root = new SceneRoot(false, backgroundColor, accent);
     drawFlat(root);
     return root;
   }
-  if (!root) {
-    root = new SceneRoot(true, backgroundColor, accent);
-    root->appendChildNode(sky(window(), backgroundColor, accent));
-    root->appendChildNode(batch(QSGGeometry::DrawLines));
-    root->appendChildNode(new QSGNode);
+  auto &cached = static_cast<SceneRoot *>(root)->sky;
+  const SkySettings settings{backgroundColor, accent, skyGlow,
+                             qRound(3400 * starDensity)};
+  // Only replace the sky texture while adjusting the background sliders.
+  if (!root->firstChild() || cached != settings) {
+    if (root->firstChild()) {
+      delete root->firstChild();
+    } else {
+      root->appendChildNode(batch(QSGGeometry::DrawLines));
+      root->appendChildNode(new QSGNode);
+    }
+    root->prependChildNode(sky(window(), settings));
+    cached = settings;
   }
   // The preview can reserve space for a panel while the star field stays
   // full bleed. The wallpaper always uses the item's own bounds.
@@ -766,6 +771,6 @@ QSGNode *GraphItem::updatePaintNode(QSGNode *root, UpdatePaintNodeData *) {
     vertex(e, nodes[l.b].pos, color, alpha);
   }
   drawSprites(root->lastChild(), nodes, accent, nodeColor, nodeScale,
-              focusIndex, strength, grouped);
+              focusIndex, strength, grouped, bloom);
   return root;
 }

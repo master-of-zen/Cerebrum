@@ -26,6 +26,36 @@ Item {
             verify(!flat.equals(still), "3D switch must change the rendered scene")
             wait(200)
             verify(still.equals(grabImage(scene)), "Still camera must stay fixed")
+            scene.skyGlow = 0
+            tryVerify(() => !still.equals(grabImage(scene)), 2000, "Off must remove the background light")
+            const dark = grabImage(scene)
+            scene.starDensity = 0
+            tryVerify(() => !dark.equals(grabImage(scene)), 2000, "Off must remove background stars")
+            const plain = grabImage(scene)
+            scene.starDensity = 0.5
+            tryVerify(() => {
+                const sparse = grabImage(scene)
+                return !sparse.equals(plain) && !sparse.equals(dark)
+            }, 2000, "Half density must render a sparser sky")
+            scene.starDensity = 1
+            tryVerify(() => dark.equals(grabImage(scene)), 2000, "Restoring density must restore the same stars")
+            scene.skyGlow = 0.5
+            tryVerify(() => {
+                const dim = grabImage(scene)
+                return !dim.equals(dark) && !dim.equals(still)
+            }, 2000, "Sky glow should dim independently of bloom")
+            scene.skyGlow = 1
+            tryVerify(() => still.equals(grabImage(scene)))
+            scene.bloom = 0
+            tryVerify(() => !still.equals(grabImage(scene)), 2000, "Disabling bloom must remove star halos")
+            const cores = grabImage(scene)
+            scene.bloom = 0.5
+            tryVerify(() => {
+                const dimmed = grabImage(scene)
+                return !dimmed.equals(cores) && !dimmed.equals(still)
+            }, 2000, "Intermediate bloom must change the rendered intensity")
+            scene.bloom = 1
+            tryVerify(() => still.equals(grabImage(scene)))
             scene.motion = 0
             wait(350)
             verify(!still.equals(grabImage(scene)), "Orbit should move the graph")

@@ -41,7 +41,7 @@ public:
 };
 
 struct GraphVertex {
-  float x, y, u, v, radius;
+  float x, y, u, v, radius, bloom;
   unsigned char red, green, blue, alpha;
 };
 
@@ -51,7 +51,7 @@ public:
     using G = QSGGeometry;
     static const G::Attribute attrs[] = {
         G::Attribute::create(0, 2, G::FloatType, true),
-        G::Attribute::create(1, 3, G::FloatType),
+        G::Attribute::create(1, 4, G::FloatType),
         G::Attribute::createWithAttributeType(2, 4, G::UnsignedByteType,
                                               G::ColorAttribute)};
     static const G::AttributeSet layout{3, sizeof(GraphVertex), attrs};
@@ -77,8 +77,10 @@ struct GraphInk {
       : red(color.red()), green(color.green()), blue(color.blue()),
         alpha(qRound(255 * std::clamp(opacity, 0., 1.))) {}
 
-  GraphVertex vertex(QPointF p, float u, float v, float radius) const {
-    return {float(p.x()), float(p.y()), u, v, radius, red, green, blue, alpha};
+  GraphVertex vertex(QPointF p, float u, float v, float radius,
+                     float bloom = 0) const {
+    return {float(p.x()), float(p.y()), u,     v,    radius,
+            bloom,        red,          green, blue, alpha};
   }
 };
 
@@ -92,11 +94,11 @@ void quad(GraphVertex *&out, GraphVertex a, GraphVertex b, GraphVertex c,
   *out++ = d;
 }
 void disc(GraphVertex *&out, QPointF position, float radius, double dpr,
-          const GraphInk &ink, bool ring = false) {
-  const float r = radius + (ring ? 1.2f : .5f);
+          const GraphInk &ink, bool ring = false, float bloom = 0) {
+  const float r = (bloom > 0 ? 5.f : 1.f) * radius + (ring ? 1.2f : .5f);
   auto corner = [&](float x, float y) {
     return ink.vertex(position + QPointF(x, y) / dpr, x, y,
-                      ring ? -radius : radius);
+                      ring ? -radius : radius, bloom);
   };
   quad(out, corner(-r, -r), corner(r, -r), corner(r, r), corner(-r, r));
 }
@@ -174,7 +176,7 @@ void GraphItem::drawFlat(QSGNode *root) {
                          n.opacity * (dim ? 0.32 : 1.));
       const float radius =
           nodeScale * n.radius * dpr * (focus ? 1.3 : 1. + .24 * flash);
-      disc(out, n.pos, radius, dpr, ink);
+      disc(out, n.pos, radius, dpr, ink, false, bloom);
     }
   }
 }

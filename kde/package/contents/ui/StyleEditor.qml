@@ -161,6 +161,7 @@ Rectangle {
         required property int minimum
         required property int maximum
         property int step: 1
+        property bool offAtZero: false
         property bool force: false
         readonly property int amount: force ? editor.look.forces[setting] : editor.look[setting]
         property string unit: "%"
@@ -208,7 +209,7 @@ Rectangle {
             Layout.preferredWidth: editor.embedded ? 52 : 46
             horizontalAlignment: Text.AlignRight
             color: editor.tint
-            text: range.amount + range.unit
+            text: range.offAtZero && range.amount === 0 ? qsTr("Off") : range.amount + range.unit
         }
     }
     // Catch clicks in the panel without interfering with the preview beneath it.
@@ -499,6 +500,9 @@ Rectangle {
                 }
             }
             Range { visible: editor.editingAppearance; setting:"size"; title:qsTr("Node size"); minimum:50; maximum:250; step:5 }
+            Range { visible: editor.editingAppearance && (editor.library.spatial || editor.look.motion === 1); setting:"bloom"; title:qsTr("Bloom"); minimum:0; maximum:200; step:5; offAtZero:true }
+            Range { visible: editor.editingAppearance && editor.library.spatial; setting:"skyGlow"; title:qsTr("Sky glow"); minimum:0; maximum:200; step:5; offAtZero:true }
+            Range { visible: editor.editingAppearance && editor.library.spatial; setting:"starDensity"; title:qsTr("Star density"); minimum:0; maximum:200; step:5; offAtZero:true }
             Range { visible: editor.editingAppearance; setting:"opacity"; title:qsTr("Link opacity"); minimum:0; maximum:100 }
             Range { visible: editor.editingAppearance; setting:"labels"; title:qsTr("Max labels"); minimum:0; maximum:editor.library.spatial?7:100; unit:"" }
             Range { visible: editor.editingAppearance; setting:"labelSize"; title:qsTr("Label size"); minimum:10; maximum:24; unit:" px"; enabled: editor.look.labels > 0; opacity: enabled ? 1 : .5 }

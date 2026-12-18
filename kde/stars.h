@@ -1,14 +1,20 @@
 // Render-thread resources used by the constellation view.
 namespace {
-struct SceneRoot : QSGNode {
-  bool space;
+struct SkySettings {
   QColor background, accent;
-  SceneRoot(bool spatial, QColor bg, QColor tint)
-      : space(spatial), background(bg), accent(tint) {}
+  double glow;
+  int starCount;
+  bool operator==(const SkySettings &) const = default;
 };
 
-QSGSimpleTextureNode *sky(QQuickWindow *window, QColor background,
-                          QColor accent) {
+struct SceneRoot : QSGNode {
+  bool space;
+  SkySettings sky;
+  explicit SceneRoot(bool spatial) : space(spatial), sky{} {}
+};
+
+QSGSimpleTextureNode *sky(QQuickWindow *window, SkySettings settings) {
+  auto &[background, accent, glow, starCount] = settings;
   QImage image(1920, 1080, QImage::Format_ARGB32_Premultiplied);
   image.fill(background);
   QPainter painter(&image);
@@ -18,14 +24,17 @@ QSGSimpleTextureNode *sky(QQuickWindow *window, QColor background,
     gradient.setColorAt(1, Qt::transparent);
     painter.fillRect(image.rect(), gradient);
   };
-  auto cloudColor = accent;
-  cloudColor.setAlpha(38);
-  cloud(720, 420, 1030, cloudColor);
-  auto secondary = QColor::fromHsv((accent.hsvHue() + 44) % 360,
-                                   accent.hsvSaturation(), accent.value(), 24);
-  cloud(1450, 740, 700, secondary);
+  if (glow > 0) {
+    accent.setAlpha(qRound(38 * glow));
+    cloud(720, 420, 1030, accent);
+    auto secondary = QColor::fromHsv((accent.hsvHue() + 44) % 360,
+                                     accent.hsvSaturation(), accent.value(),
+                                     qRound(24 * glow));
+    cloud(1450, 740, 700, secondary);
+  }
+  // A fixed sequence keeps existing stars in place when density changes.
   QRandomGenerator rng(2391);
-  for (int i = 0; i < 3400; i++) {
+  for (int i = 0; i < starCount; i++) {
     int alpha = 12 + int(140 * std::pow(rng.generateDouble(), 5));
     painter.setPen(QColor(191, 211, 255, alpha));
     painter.drawPoint(rng.bounded(1920), rng.bounded(1080));
@@ -42,7 +51,7 @@ QSGSimpleTextureNode *sky(QQuickWindow *window, QColor background,
 // The fragment shader draws the core and halo without per-color textures.
 void drawSprites(QSGNode *group, const QVector<GraphNode> &nodes, QColor accent,
                  QColor nodeColor, double scale, int focus, double strength,
-                 bool grouped) {
+                 bool grouped, float bloom) {
   QVector<int> indices;
   for (int i = 0; i < nodes.size(); i++)
     if (nodes[i].depth > 0)
@@ -80,9 +89,11 @@ void drawSprites(QSGNode *group, const QVector<GraphNode> &nodes, QColor accent,
                        n.opacity * intensity);
     const float kind = (rays ? 2.f : 1.f) * (n.group.isValid() ? -1 : 1);
     auto corner = [&](float dx, float dy) {
-      return ink.vertex(n.pos + QPointF(dx, dy) * radius, dx, dy, kind);
+      return ink.vertex(n.pos + QPointF(dx, dy) * radius, dx, dy, kind, bloom);
     };
-    quad(v, corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1));
+    // With bloom off, the core fades below one alpha step at 0.2 radii.
+    const float r = bloom > 0 ? 1.f : .2f;
+    quad(v, corner(-r, -r), corner(r, -r), corner(r, r), corner(-r, r));
   }
 }
 } // namespace

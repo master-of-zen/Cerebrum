@@ -43,6 +43,12 @@ Item {
             const paused = grabImage(scene)
             wait(220)
             verify(paused.equals(grabImage(scene)), "Pause must freeze Galaxy")
+            compare(graph.bloom,0)
+            styles.change("bloom",100)
+            tryVerify(() => !paused.equals(grabImage(scene)), 2000, "Bloom must light up paused Galaxy nodes")
+            styles.change("bloom",0)
+            tryVerify(() => paused.equals(grabImage(scene)), 2000, "Off must restore the original dots")
+            styles.change("bloom",75)
             scene.paused = false
             editor.visible = true
             const settle = findChild(editor,"motionSettle")
@@ -50,6 +56,8 @@ Item {
             mouseClick(settle)
             compare(styles.current.motion,2)
             verify(!scene.galaxy && !scene.moving)
+            compare(graph.bloom,0)
+            verify(!findChild(editor,"bloomSlider").visible)
             editor.visible = false
             wait(120)
             const fitted = grabImage(scene)
@@ -89,6 +97,7 @@ Item {
             mouseClick(tab)
             mouseClick(findChild(editor,"motionGalaxy"))
             verify(scene.galaxy && scene.moving)
+            compare(graph.bloom,0.75)
             const slider = findChild(editor,"repelSlider")
             tryVerify(() => slider.visible && slider.width > 60 && slider.mapToItem(editor,0,0).y > 180)
             mouseClick(slider,slider.width*0.65,slider.height/2)
@@ -110,6 +119,7 @@ Item {
             compare(styles.error,"")
             compare(styles.saved[0].forces.repel,edited)
             compare(styles.saved[0].motion,1)
+            compare(styles.saved[0].bloom,75)
             compare(styles.saved[0].minimal,true)
             compare(editor.modified,false)
             waitForRendering(editor,250)

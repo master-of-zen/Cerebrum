@@ -36,7 +36,7 @@ function defaults(space) {
         background: space ? "#050810" : "#23252b", accent: space ? "#89caff" : "#b4a0ff",
         node: space ? "#bed3fa" : "#bec5cd", link: space ? "#89caff" : "#414141",
         size: 100, opacity: space ? 23 : 100, labels: space ? 7 : 100, labelSize: space ? 13 : 16,
-        labelsAtFit: false,
+        bloom: space ? 100 : 0, skyGlow: 100, starDensity: 100, labelsAtFit: false,
         motion: space ? 0 : 1, fps: 20, speed: 100,
         coloring: defaultColoring(),
         forces: {center: 100, repel: 100, link: 100, distance: 100}
@@ -64,7 +64,8 @@ function sanitized(values, space) {
             style[k] = values[k]
     }
     const bounds = {
-        size: [50, 250], opacity: [0, 100], labels: [0, space ? 7 : 100],
+        size: [50, 250], bloom: [0, 200], skyGlow: [0, 200], starDensity: [0, 200],
+        opacity: [0, 100], labels: [0, space ? 7 : 100],
         labelSize: [10, 24], motion: [0, 2], fps: [1, 60], speed: [10, 300]
     }
     for (const k of Object.keys(bounds)) {

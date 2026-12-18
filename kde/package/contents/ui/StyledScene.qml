@@ -12,6 +12,9 @@ Scene {
     linkColor: style.link
     accent: style.accent
     nodeScale: style.size / 100
+    bloom: style.bloom / 100
+    skyGlow: style.skyGlow / 100
+    starDensity: style.starDensity / 100
     linkOpacity: style.opacity / 100
     labelLimit: hideLabels ? 0 : style.labels
     labelsAtFit: style.labelsAtFit === true

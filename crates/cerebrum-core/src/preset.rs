@@ -18,6 +18,15 @@ pub struct Preset {
     pub node: String,
     pub link: String,
     pub size: u16,
+    /// Percent of the standard halo. Older presets used plain dots in 2D
+    /// and full-strength star glow in 3D.
+    pub bloom: Option<u8>,
+    /// Intensity of the colored clouds behind the 3D stars, in percent.
+    #[serde(default = "full_percent")]
+    pub sky_glow: u8,
+    /// Percentage of the original 3D background star count.
+    #[serde(default = "full_percent")]
+    pub star_density: u8,
     pub opacity: u8,
     pub labels: u8,
     /// The minimal 2D style normally reveals titles only on hover or zoom.
@@ -29,6 +38,10 @@ pub struct Preset {
     pub motion: u8,
     pub fps: u8,
     pub speed: u16,
+}
+
+fn full_percent() -> u8 {
+    100
 }
 
 fn default_label_size() -> u8 {
@@ -55,6 +68,9 @@ impl Preset {
         }
         if !self.forces.valid()
             || !(50..=250).contains(&self.size)
+            || self.bloom.is_some_and(|value| value > 200)
+            || self.sky_glow > 200
+            || self.star_density > 200
             || self.opacity > 100
             || self.labels > if self.spatial { 7 } else { 100 }
             || !(10..=24).contains(&self.label_size)

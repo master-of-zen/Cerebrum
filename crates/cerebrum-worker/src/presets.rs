@@ -42,6 +42,12 @@ fn config() -> Result<PathBuf, String> {
         .ok_or_else(|| "No configuration directory found.".into())
 }
 
+fn restore_bloom(preset: &mut Preset) {
+    preset
+        .bloom
+        .get_or_insert(if preset.spatial { 100 } else { 0 });
+}
+
 fn read_library(path: &Path, builtins: &[Preset]) -> Result<Library, String> {
     let bytes = match fs::read(path) {
         Ok(data) => data,
@@ -59,7 +65,8 @@ fn read_library(path: &Path, builtins: &[Preset]) -> Result<Library, String> {
         return Err("Unsupported preset library version.".into());
     }
     let mut names = HashSet::new();
-    for entry in &library.personal {
+    for entry in &mut library.personal {
+        restore_bloom(entry);
         entry.validate()?;
         if !names.insert((entry.spatial, entry.name.to_lowercase())) {
             return Err("Duplicate names in presets.json. Your file was left intact.".into());
@@ -90,8 +97,9 @@ fn read_library(path: &Path, builtins: &[Preset]) -> Result<Library, String> {
 }
 
 fn execute(dir: &Path, command: Command) -> Result<Value, String> {
-    let builtins: Vec<Preset> =
+    let mut builtins: Vec<Preset> =
         serde_json::from_str(include_str!("looks.json")).map_err(|e| e.to_string())?;
+    builtins.iter_mut().for_each(restore_bloom);
     let file = dir.join("presets.json");
     let writing = !matches!(command, Command::List);
     // Lock a separate file since the library itself is replaced by rename.
@@ -122,8 +130,11 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
     // Older clients don't send a snapshot. Keep their commands readable.
     const REMOVED: &str = "This preset no longer exists. Refresh presets before trying again.";
     let items = &mut library.personal;
-    let check = |current: &Preset, expected: Option<&Preset>| {
-        if expected.is_some_and(|value| value != current) {
+    let check = |current: &Preset, expected: Option<&mut Preset>| {
+        if expected.is_some_and(|value| {
+            restore_bloom(value);
+            value != current
+        }) {
             return Err(
                 "This preset changed in another window. Refresh presets before trying again.",
             );
@@ -133,10 +144,11 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
     match command {
         Command::List => {}
         Command::Save {
-            preset,
+            mut preset,
             replace,
-            expected,
+            mut expected,
         } => {
+            restore_bloom(&mut preset);
             preset.validate()?;
             if builtins
                 .iter()
@@ -149,7 +161,7 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
                 .position(|p| p.matches(&preset.name, preset.spatial));
             match (slot, replace) {
                 (Some(i), true) => {
-                    check(&items[i], expected.as_deref())?;
+                    check(&items[i], expected.as_deref_mut())?;
                     items[i] = preset;
                 }
                 (None, false) => items.push(preset),
@@ -160,13 +172,13 @@ fn execute(dir: &Path, command: Command) -> Result<Value, String> {
         Command::Delete {
             name,
             spatial,
-            expected,
+            mut expected,
         } => {
             let i = items
                 .iter()
                 .position(|p| p.matches(&name, spatial))
                 .ok_or(REMOVED)?;
-            check(&items[i], expected.as_ref())?;
+            check(&items[i], expected.as_mut())?;
             items.remove(i);
         }
     }
@@ -206,6 +218,7 @@ mod tests {
     #[test]
     fn old_styles_start_plain_and_color_rules_survive_a_round_trip() {
         let mut raw = json!(example());
+        raw["bloom"] = json!(60);
         raw.as_object_mut().unwrap().remove("coloring");
         let old: Preset = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(old.coloring, Default::default());
@@ -296,6 +309,9 @@ mod tests {
         let fields = raw.as_object_mut().unwrap();
         fields.remove("forces");
         fields.remove("minimal");
+        fields.remove("bloom");
+        fields.remove("skyGlow");
+        fields.remove("starDensity");
         raw["name"] = json!("Obsidian");
         raw["background"] = json!("#021e35");
         let mut other = raw.clone();
@@ -306,6 +322,10 @@ mod tests {
         let first = &result["personal"][0];
         assert_eq!(first["name"], "Obsidian (personal 2)");
         assert_eq!(first["minimal"], false);
+        assert_eq!(first["bloom"], 0);
+        assert_eq!(first["skyGlow"], 100);
+        assert_eq!(first["starDensity"], 100);
+        assert_eq!(result["builtins"][4]["bloom"], 100);
         assert_eq!(first["background"], "#021e35");
         assert_eq!(
             first["forces"],
@@ -340,6 +360,18 @@ mod tests {
         p.fps = 0;
         assert!(p.validate().is_err());
         p.fps = 60;
+        p.bloom = Some(200);
+        p.validate().unwrap();
+        p.bloom = Some(201);
+        assert!(p.validate().is_err());
+        p.bloom = Some(0);
+        p.sky_glow = 201;
+        assert!(p.validate().is_err());
+        p.sky_glow = 0;
+        p.star_density = 201;
+        assert!(p.validate().is_err());
+        p.star_density = 0;
+        p.validate().unwrap();
         p.node = "#ABCXYZ".into();
         assert!(p.validate().is_err());
         let mut raw = json!(example());

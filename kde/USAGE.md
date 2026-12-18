@@ -11,6 +11,15 @@ titles. For labels at the fitted view, choose **Appearance → Show labels
 → Always**. **Max labels** is an upper limit. The renderer skips
 overlapping labels and caps 3D at seven.
 
+In 2D **Galaxy** and the 3D constellation, use **Appearance → Bloom**
+to adjust the glow around notes. Drag it all the way left to **Off**
+to keep only the dots or star cores. Each view remembers its own setting.
+
+In 3D, **Appearance → Star density** adjusts how many background stars
+appear. At **100%** the sky has its original 3,400 stars. **Off** hides
+them and keeps your notes and links visible. **Sky glow** controls the
+colored light behind the stars. Turn both off for a solid background.
+
 | In the desktop app | Action |
 | --- | --- |
 | **Ctrl+F** | Find a title or type a path such as `Sky/Orion`. Use **↑**, **↓** or **Enter** to cycle through matches. **Esc** clears the search. |
@@ -99,6 +108,6 @@ to retry a scan. **Esc** closes an open panel, then the preview.
 ## Remove Cerebrum
 
 First choose another wallpaper on each display in Plasma. For a per-user
-installation run `python3 ./Cerebrum-0.5.0-x86_64.pyz --uninstall` or
+installation run `python3 ./Cerebrum-0.6.0-x86_64.pyz --uninstall` or
 `./kde/install.sh --uninstall` from the source tree. For the Arch package,
 run `sudo pacman -R cerebrum`. Your vault and personal presets stay in place.

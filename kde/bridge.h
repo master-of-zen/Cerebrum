@@ -59,12 +59,15 @@ class GraphItem : public QQuickItem {
   Q_PROPERTY(QColor backgroundColor MEMBER backgroundColor NOTIFY appearance)
   Q_PROPERTY(QSizeF skySize MEMBER skySize NOTIFY appearance)
   Q_PROPERTY(QPointF skyOrigin MEMBER skyOrigin NOTIFY appearance)
+  Q_PROPERTY(double skyGlow MEMBER skyGlow NOTIFY appearance)
+  Q_PROPERTY(double starDensity MEMBER starDensity NOTIFY appearance)
   Q_PROPERTY(QColor nodeColor MEMBER nodeColor NOTIFY appearance)
   Q_PROPERTY(QColor linkColor MEMBER linkColor NOTIFY appearance)
   Q_PROPERTY(
       QVariantMap colorRequest MEMBER colorRequest NOTIFY colorRequestChanged)
   Q_PROPERTY(QVariantMap colorStats READ colorStats NOTIFY colorStatsChanged)
   Q_PROPERTY(double nodeScale MEMBER nodeScale NOTIFY appearance)
+  Q_PROPERTY(double bloom MEMBER bloom NOTIFY appearance)
   Q_PROPERTY(double linkOpacity MEMBER linkOpacity NOTIFY appearance)
   Q_PROPERTY(int labelLimit MEMBER labelLimit NOTIFY labelLimitChanged)
   Q_PROPERTY(int labelSize MEMBER labelSize NOTIFY appearance)
@@ -103,9 +106,10 @@ class GraphItem : public QQuickItem {
   QColor backgroundColor = QColor("#050810");
   QSizeF skySize;
   QPointF skyOrigin;
+  double skyGlow = 1, starDensity = 1;
   QColor nodeColor = QColor("#a6b4c8");
   QColor linkColor = QColor("#93a5be");
-  double nodeScale = 1, linkOpacity = 0.23;
+  double nodeScale = 1, bloom = 0, linkOpacity = 0.23;
   int labelLimit = 14, labelSize = 13;
   bool awaitingFirstFrame = true;
   bool rescanPending = false;

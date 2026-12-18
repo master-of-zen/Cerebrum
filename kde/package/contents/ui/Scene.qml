@@ -60,7 +60,10 @@ Rectangle {
     property alias accent: graph.accent
     property alias skySize: graph.skySize
     property alias skyOrigin: graph.skyOrigin
+    property alias skyGlow: graph.skyGlow
+    property alias starDensity: graph.starDensity
     property real nodeScale: 1
+    property real bloom: spatial ? 1 : 0
     property alias linkOpacity: graph.linkOpacity
     property alias labelLimit: graph.labelLimit
     property alias labelSize: graph.labelSize
@@ -163,6 +166,7 @@ Rectangle {
         nodeScale: scene.nodeScale * (scene.spatial ? 1 : Math.sqrt(scene.zoom))
                    * (scene.minimal ? Math.max(0.44, Math.min(width,height) / 1000) : 1)
         nodeColor: scene.nodeColor
+        bloom: scene.spatial || scene.galaxy ? scene.bloom : 0
         linkColor: scene.linkColor
         anchors.fill: parent
         onRefresh: scene.requestFrame()

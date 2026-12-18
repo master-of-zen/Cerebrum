@@ -13,8 +13,8 @@ built on Arch Linux.
 
 | Installation | Command |
 | --- | --- |
-| Per user (Python 3) | `python3 ./Cerebrum-0.5.0-x86_64.pyz` |
-| System-wide (Arch Linux) | `sudo pacman -U ./cerebrum-0.5.0-1-x86_64.pkg.tar.zst` |
+| Per user (Python 3) | `python3 ./Cerebrum-0.6.0-x86_64.pyz` |
+| System-wide (Arch Linux) | `sudo pacman -U ./cerebrum-0.6.0-1-x86_64.pkg.tar.zst` |
 
 ## Set your wallpaper
 
