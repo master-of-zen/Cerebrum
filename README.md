@@ -1,6 +1,6 @@
 # Cerebrum
 
-<video src="preview.mp4" width="1920" height="1080" controls></video>
+https://github.com/user-attachments/assets/bdf17f74-4c3b-4f13-9bbd-7dffe52dc164
 
 Cerebrum turns your Obsidian vault or Markdown folder into a live wallpaper
 for KDE Plasma 6. See your notes and links as a 2D graph or a 3D constellation.
@@ -32,6 +32,15 @@ controls or see the [guide to labels, presets and troubleshooting](kde/USAGE.md)
 
 Requires stable Rust, a C++20 compiler, pkg-config, Python 3, Kirigami,
 and Qt 6 (Core, D-Bus, Concurrent, Quick, QML, SVG and Shader Tools with `qsb`).
+
+On Arch Linux, install the dependencies to build, run and test Cerebrum.
+If you already use `rustup`, omit `rust` below and run `rustup toolchain install stable`.
+
+```sh
+sudo pacman -S --needed base-devel git rust python plasma-workspace kpackage kirigami qt6-base qt6-declarative qt6-svg qt6-wayland qt6-shadertools xorg-server-xvfb
+```
+
+Run these commands from the repository root.
 
 - `./kde/preview.sh` opens the [sample vault](examples/vault) without installing.
 - `./kde/build.sh && ./target/kde/cerebrum --sample` opens the desktop app
