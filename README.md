@@ -1,5 +1,7 @@
 # Cerebrum
 
+<video src="preview.mp4" width="1920" height="1080" controls></video>
+
 Cerebrum turns your Obsidian vault or Markdown folder into a live wallpaper
 for KDE Plasma 6. See your notes and links as a 2D graph or a 3D constellation.
 Both update as you edit.
@@ -11,9 +13,9 @@ Cerebrum reads your notes locally and never modifies them. Obsidian is optional.
 Download an [x86-64 package](https://github.com/master-of-zen/Cerebrum/releases)
 built on Arch Linux.
 
-| Installation | Command |
-| --- | --- |
-| Per user (Python 3) | `python3 ./Cerebrum-0.6.0-x86_64.pyz` |
+| Installation             | Command                                                |
+| ------------------------ | ------------------------------------------------------ |
+| Per user (Python 3)      | `python3 ./Cerebrum-0.6.0-x86_64.pyz`                  |
 | System-wide (Arch Linux) | `sudo pacman -U ./cerebrum-0.6.0-1-x86_64.pkg.tar.zst` |
 
 ## Set your wallpaper
