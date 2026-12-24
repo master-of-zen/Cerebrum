@@ -265,7 +265,7 @@ Rectangle {
             ColumnLayout {
                 id: saveSlot
                 visible: editor.embedded && (editor.naming || !!editor.library.error
-                         || !!editor.library.warning || !!editor.library.message)
+                         || !!editor.library.warning || !!editor.library.message || !!editor.library.notice)
                 Layout.fillWidth: true
             }
             RowLayout {
@@ -626,10 +626,12 @@ Rectangle {
                 }
                 Caption {
                     Layout.fillWidth: true
-                    visible: !editor.embedded || !!(editor.library.error || editor.library.warning || editor.library.message)
+                    visible: !editor.embedded || !!(editor.library.error || editor.library.warning || editor.library.message || editor.library.notice)
                     wrapMode: Text.Wrap
-                    color: editor.library.error || editor.library.warning ? "#ffacac" : editor.muted
-                    text: editor.library.error || editor.library.warning || editor.library.message || (editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal && !editor.look.labelsAtFit && editor.look.labels > 0 ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
+                    color: editor.library.error || editor.library.warning ? "#ffacac"
+                        : editor.library.notice && !editor.library.message ? "#ffdcc5" : editor.muted
+                    objectName: "libraryStatus"
+                    text: editor.library.error || editor.library.warning || editor.library.message || editor.library.notice || (editor.editingColors ? qsTr("Color settings are saved with this preset.") : editor.look.minimal && !editor.look.labelsAtFit && editor.look.labels > 0 ? qsTr("Labels fade in as you zoom.") : qsTr("Saved styles are available in preview and Plasma."))
                 }
                 Action {
                     objectName: "refreshPresets"

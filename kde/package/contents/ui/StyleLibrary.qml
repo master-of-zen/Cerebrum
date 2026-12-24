@@ -14,6 +14,8 @@ QtObject {
     readonly property var saved: personal.filter(p => p.spatial === spatial)
     property string error: ""
     property string warning: ""
+    // Some saved presets were skipped. The rest of the library still works.
+    property string notice: ""
     property string message: ""
     property var pending: null
     property var savingSource: null
@@ -76,6 +78,7 @@ QtObject {
             if (!library.builtins.length) library.builtins = result.builtins
             library.personal = result.personal
             library.warning = result.warning || ""
+            library.notice = result.notice || ""
             if (command.action === "save") {
                 // Finishing a disk write must not undo subsequent edits.
                 if ((command.preset.spatial ? library.space : library.flat) === source)

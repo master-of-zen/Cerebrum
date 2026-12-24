@@ -25,6 +25,16 @@ Item {
             tryCompare(styles,"busy",false)
             compare(styles.error,"")
             compare(styles.personal.length,0)
+            // A skipped preset is reported without blocking the library.
+            styles.notice = "Skipped a preset"
+            const status = findChild(editor,"libraryStatus")
+            compare(status.text,"Skipped a preset")
+            verify(status.visible)
+            const saveName = findChild(editor,"styleName")
+            saveName.text = "Notice test"
+            verify(findChild(editor,"saveStyle").enabled)
+            saveName.text = ""
+            styles.notice = ""
             tryCompare(scene,"count",5)
             const graph = findChild(scene,"graph")
             compare(styles.current.name,"Obsidian")
