@@ -49,5 +49,6 @@ Run these commands from the repository root.
 - `./kde/build.sh && ./target/kde/cerebrum --sample` opens the desktop app
   without installing. Applying requires an installed wallpaper.
 - `./kde/install.sh` builds and installs Cerebrum for the current user.
-- `./kde/test.sh` checks the QML with `qmllint` and runs the UI, worker and
-  session tests. It also requires Qt Quick Test and `xvfb-run`.
+- `./kde/test.sh` checks the versions, Rust formatting and lints, runs the Rust
+  tests, checks the QML with `qmllint`, then runs the UI, worker and session
+  tests. It also requires `rustfmt`, Clippy, Qt Quick Test and `xvfb-run`.

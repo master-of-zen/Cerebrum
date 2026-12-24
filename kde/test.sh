@@ -1,6 +1,18 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
+# Everything CI used to check runs here. Start with the fast checks.
+version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+if ! grep -q "\"Version\": \"$version\"" kde/package/metadata.json; then
+    echo "Cargo.toml and kde/package/metadata.json have different versions" >&2
+    exit 1
+fi
+if command -v rustup >/dev/null 2>&1; then
+    cargo() { command cargo +stable "$@"; }
+fi
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
 kde/build.sh
 cp kde/tst_*.qml target/kde/
 export QT_QPA_PLATFORM=xcb
