@@ -28,7 +28,7 @@ pub(crate) struct Reader {
 
 impl Reader {
     /// Track Obsidian comments across Markdown events, including links and
-    /// paragraph breaks. A links-only scan need not parse YAML or collect tags.
+    /// paragraph breaks. A links-only scan skips tags, and YAML without links.
     pub fn observe(
         &mut self,
         event: &Event<'_>,
@@ -38,8 +38,9 @@ impl Reader {
     ) -> bool {
         match event {
             Event::Start(Tag::MetadataBlock(_)) => {
-                if indexed && range.start == 0 {
-                    self.frontmatter(&text[range]);
+                let block = &text[range.clone()];
+                if range.start == 0 && (indexed || block.contains("[[")) {
+                    self.frontmatter(block);
                 }
                 self.excluded += 1;
             }
@@ -132,6 +133,18 @@ impl Reader {
         if valid_tag(tag) {
             self.note.tags.push(tag.to_lowercase());
         }
+    }
+
+    /// Obsidian links a text or list property whose entire value is a wikilink.
+    pub fn property_links(&self) -> impl Iterator<Item = &str> {
+        self.note
+            .properties
+            .values()
+            .flat_map(|property| &property.values)
+            .filter_map(|value| {
+                let link = value.strip_prefix("[[")?.strip_suffix("]]")?;
+                (!link.contains(['[', ']'])).then(|| link.split('|').next().unwrap())
+            })
     }
 
     pub fn finish(self) -> NoteMetadata {

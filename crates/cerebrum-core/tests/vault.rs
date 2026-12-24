@@ -67,7 +67,8 @@ fn filters_non_note_content() {
         dir.path(),
         "Note.md",
         r#"---
-info: "[[Metadata]]"
+info: "See [[Metadata]]"
+nested: [[Metadata]]
 ---
 
 `[[Example]]` <!-- [[HTML comment]] -->
@@ -82,6 +83,58 @@ info: "[[Metadata]]"
     let graph = load_vault(dir.path()).unwrap();
     assert_eq!((graph.unresolved, graph.ambiguous), (0, 0));
     assert!(graph.links.is_empty());
+}
+
+#[test]
+fn property_values_link_notes_in_both_scans() {
+    let dir = tempdir().unwrap();
+    write(
+        dir.path(),
+        "A.md",
+        "---\nup: \"[[B]]\"\nrelated:\n  - \"[[c#Part|alias]]\"\n  - \"[[Missing]]\"\n  - \"[[A]]\"\n---\n[[B]]",
+    );
+    write(dir.path(), "B.md", "text\n\n---\nup: \"[[C]]\"\n---\n");
+    write(
+        dir.path(),
+        "C.md",
+        "---\nbroken: [\nup: \"[[A]]\"\n---\n[[B]]",
+    );
+    let (graph, notes) = cerebrum_core::load_indexed_vault(dir.path()).unwrap();
+    assert!(graph.links.contains(&(0, 1)) && graph.links.contains(&(0, 2)));
+    assert!(graph.links.contains(&(2, 1)), "bad YAML keeps body links");
+    assert_eq!((notes[0].unresolved, notes[0].ambiguous), (1, 0));
+    assert_eq!(load_vault(dir.path()).unwrap(), graph);
+}
+
+#[test]
+fn a_bare_name_prefers_the_note_at_the_vault_root() {
+    let dir = tempdir().unwrap();
+    write(dir.path(), "A/Note.md", "");
+    write(dir.path(), "A/Src.md", "[[Note]] [[A/Note]]");
+    write(dir.path(), "B/Src.md", "[local](Note.md)");
+    write(dir.path(), "Note.md", "");
+    let graph = load_vault(dir.path()).unwrap();
+    assert_eq!(graph.links, [(1, 0), (1, 3), (2, 3)]);
+    assert_eq!((graph.unresolved, graph.ambiguous), (0, 0));
+}
+
+#[test]
+fn composed_and_decomposed_accents_name_the_same_note() {
+    let dir = tempdir().unwrap();
+    write(
+        dir.path(),
+        "Cafe\u{301}/Re\u{301}sume\u{301}.md",
+        "[[E\u{301}te\u{301}]]",
+    );
+    write(
+        dir.path(),
+        "Src.md",
+        "[[Résumé]] [x](Caf%C3%A9/R%C3%A9sum%C3%A9.md) [[CAFÉ/RÉSUMÉ]]",
+    );
+    write(dir.path(), "Été.md", "");
+    let graph = load_vault(dir.path()).unwrap();
+    assert_eq!(graph.links, [(0, 2), (1, 0)]);
+    assert_eq!((graph.unresolved, graph.ambiguous), (0, 0));
 }
 
 #[test]

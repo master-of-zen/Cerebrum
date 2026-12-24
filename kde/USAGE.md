@@ -88,6 +88,9 @@ as you edited it. Use a different name to save both versions.
   path from the vault root first, then checks for a unique path ending
   in `Sky/Orion.md`. Use `[[/Sky/Orion]]` to require that exact location
   or a relative Markdown link such as `[chart](../Star%20Chart.md)`.
+  A plain `[[Orion]]` prefers a note at the vault root over notes with the
+  same name in folders. Text and list properties count when the whole value
+  is a quoted wikilink, such as `up: "[[Orion]]"`.
   Repeated links count once per direction. Self-links and links in code
   or comments are ignored.
 - **Last good graph** or **Vault unavailable**. Check the drive, file

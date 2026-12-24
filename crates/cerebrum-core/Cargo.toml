@@ -12,6 +12,7 @@ pulldown-cmark = { version = "0.13.6", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.1", default-features = false, features = ["deserialize"] }
 serde_json = "1"
+unicode-normalization = "0.1"
 walkdir = "2"
 
 [dev-dependencies]

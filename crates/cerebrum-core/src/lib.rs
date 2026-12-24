@@ -114,23 +114,27 @@ fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata
         let text = buffer.strip_prefix('\u{feff}').unwrap_or(&buffer);
         let mut note = metadata::Reader::default();
         let before = (graph.unresolved, graph.ambiguous);
-        let read_comments = indexed || text.contains("%%");
+        let mut record = |target| match target {
+            links::Target::Found(destination) if destination != source => {
+                graph.links.push((source, destination))
+            }
+            links::Target::Found(_) => (),
+            links::Target::Missing => graph.unresolved += 1,
+            links::Target::Ambiguous => graph.ambiguous += 1,
+        };
+        // Comments and property links are the only metadata a plain scan needs.
+        let observed = indexed || text.starts_with("---") || text.contains("%%");
         for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
-            if read_comments && note.observe(&event, text, range, indexed) {
+            if observed && note.observe(&event, text, range, indexed) {
                 continue;
             }
-            let Some(result) = index.target(name, &event) else {
-                continue;
-            };
-            match result {
-                links::Target::Found(destination) if destination != source => {
-                    graph.links.push((source, destination))
-                }
-                links::Target::Found(_) => (),
-                links::Target::Missing => graph.unresolved += 1,
-                links::Target::Ambiguous => graph.ambiguous += 1,
+            if let Some(target) = index.target(name, &event) {
+                record(target);
             }
         }
+        note.property_links()
+            .filter_map(|link| index.reference(name, link, true))
+            .for_each(record);
         if indexed {
             let mut record = note.finish();
             record.unresolved = graph.unresolved - before.0;

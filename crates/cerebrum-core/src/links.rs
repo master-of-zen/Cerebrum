@@ -1,11 +1,23 @@
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, LinkType, Tag};
 use std::collections::HashMap;
+use unicode_normalization::UnicodeNormalization;
 
 const ATTACHMENTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "svg", "webp", "avif", "bmp", "pdf", "mp3", "m4a", "wav", "ogg",
     "flac", "mp4", "webm", "mov", "canvas", "base",
 ];
+
+/// Match names regardless of case and of how accents are encoded. Files synced
+/// from macOS often store an accent as a separate combining character.
+fn fold(name: &str) -> String {
+    let lower = name.to_lowercase();
+    if lower.is_ascii() {
+        lower
+    } else {
+        lower.nfc().collect()
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -24,7 +36,7 @@ impl Index {
     pub fn new(notes: &[String]) -> Self {
         let mut index = Self::default();
         for (id, path) in notes.iter().enumerate() {
-            let key = path[..path.len() - 3].to_lowercase();
+            let key = fold(&path[..path.len() - 3]);
             let insert = |map: &mut HashMap<String, Target>, key: String| {
                 map.entry(key)
                     .and_modify(|value| *value = Target::Ambiguous)
@@ -72,6 +84,11 @@ impl Index {
         } else {
             dest_url
         };
+        self.reference(source, destination, wiki)
+    }
+
+    /// Resolve a link destination without its alias. None means it can't be a note.
+    pub fn reference(&self, source: &str, destination: &str, wiki: bool) -> Option<Target> {
         let raw = destination.split('#').next()?.trim();
         let raw = if wiki { raw } else { raw.split('?').next()? };
         if raw.starts_with("//") || raw.contains(':') {
@@ -82,7 +99,7 @@ impl Index {
         } else {
             percent_decode_str(raw).decode_utf8().ok()?
         };
-        let lower = decoded.to_lowercase();
+        let lower = fold(&decoded);
         let key = lower.strip_suffix(".md").unwrap_or(&lower);
         if key.is_empty() || key.ends_with('/') {
             return None;
@@ -106,7 +123,7 @@ impl Index {
         let rooted = key.starts_with('/');
         let folder = source.rsplit_once('/').map_or("", |(parent, _)| parent);
         let local = || {
-            let parent = folder.to_lowercase();
+            let parent = fold(folder);
             let mut parts: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
             for part in key.split('/') {
                 match part {
@@ -138,6 +155,12 @@ impl Index {
         if !wiki && let Some(hit) = local() {
             return hit;
         }
-        self.suffixes.get(key).copied().unwrap_or(Target::Missing)
+        // A bare name is also the full path of a note at the vault root.
+        // Nothing shorter could name that note, so it wins over nested ones.
+        self.paths
+            .get(key)
+            .or_else(|| self.suffixes.get(key))
+            .copied()
+            .unwrap_or(Target::Missing)
     }
 }
