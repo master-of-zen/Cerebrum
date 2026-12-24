@@ -118,6 +118,6 @@ to retry a scan. **Esc** closes an open panel, then the preview.
 ## Remove Cerebrum
 
 First choose another wallpaper on each display in Plasma. For a per-user
-installation run `python3 ./Cerebrum-0.6.0-x86_64.pyz --uninstall` or
+installation run `python3 ./Cerebrum-VERSION-x86_64.pyz --uninstall` or
 `./kde/install.sh --uninstall` from the source tree. For the Arch package,
 run `sudo pacman -R cerebrum`. Your vault and personal presets stay in place.
