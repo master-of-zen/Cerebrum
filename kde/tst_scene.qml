@@ -78,6 +78,12 @@ Item {
             mouseMove(scene,x,y)
             tryVerify(() => scene.selected >= 0)
             let node = scene.selected
+            const center = () => grabImage(scene).red(Math.round(x), Math.round(y))
+            tryVerify(() => center() > 220, 2000, "The hovered note is light on a dark background")
+            const dark2d = scene.color
+            scene.color = "#f4efe4"
+            tryVerify(() => center() < 60, 2000, "The hovered note is dark on a light background")
+            scene.color = dark2d
             mousePress(scene,x,y)
             wait(100)
             mouseMove(scene,x+65,y+45,10,Qt.LeftButton)

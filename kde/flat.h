@@ -84,6 +84,15 @@ struct GraphInk {
   }
 };
 
+// The hovered note must stand out from the background. Use the same threshold
+// as the titles in Scene.qml.
+QColor focusInk(const QColor &background) {
+  const bool light = background.redF() * .21 + background.greenF() * .72 +
+                         background.blueF() * .07 >
+                     .54;
+  return light ? QColor(16, 16, 21) : QColor(244, 250, 255);
+}
+
 void quad(GraphVertex *&out, GraphVertex a, GraphVertex b, GraphVertex c,
           GraphVertex d) {
   *out++ = a;
@@ -120,6 +129,7 @@ void GraphItem::drawFlat(QSGNode *root) {
     delete root->lastChild();
   while (root->childCount() < batches)
     root->appendChildNode(new GraphBatch);
+  const QColor focusColor = focusInk(backgroundColor);
   GraphVertex *out = nullptr;
   for (int j = 0; j < count; ++j) {
     if (j % chunk == 0) {
@@ -167,7 +177,7 @@ void GraphItem::drawFlat(QSGNode *root) {
       const bool hub =
           !minimal && (n.degree >= 6 || (nodes.size() < 20 && n.degree >= 3));
       const bool dim = focusIndex >= 0 && !n.neighbor && !focus;
-      const QColor color = focus               ? QColor(244, 250, 255)
+      const QColor color = focus               ? focusColor
                            : n.group.isValid() ? n.group
                            : ((hub && !grouped) || n.neighbor) ? accent
                                                                : nodeColor;
