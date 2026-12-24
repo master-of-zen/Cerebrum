@@ -35,6 +35,7 @@ WallpaperItem {
         vault: wallpaper.settings.Vault
         interactive: wallpaper.settings.Hover
         pulseLinks: wallpaper.settings.PulseLinks
+        autoRestart: true
         style: Styles.desktop(wallpaper.settings, wallpaper.settings.Spatial)
     }
 }

@@ -72,6 +72,7 @@ Rectangle {
     readonly property alias isolatedCount: graph.isolatedCount
     readonly property alias unresolvedCount: graph.unresolvedCount
     readonly property alias ambiguousCount: graph.ambiguousCount
+    readonly property alias polling: graph.polling
     readonly property alias referenceSources: graph.referenceSources
     readonly property alias addedCount: graph.addedCount
     readonly property alias recentLinks: graph.recentLinks
@@ -92,6 +93,26 @@ Rectangle {
     readonly property alias loading: graph.loading
     readonly property alias retrying: graph.retrying
     readonly property alias failed: graph.failed
+    // A wallpaper has no Retry button. Restart a crashed worker, but give up
+    // if it keeps failing. The last graph stays on screen in the meantime.
+    property bool autoRestart: false
+    property int restarts: 0
+    readonly property int maxRestarts: 6
+    Timer {
+        id: restart
+        interval: 1000 * Math.pow(2, scene.restarts)
+        onTriggered: {
+            ++scene.restarts
+            graph.restart(scene.vault)
+            scene.requestFrame()
+        }
+    }
+    Timer {
+        // Only a worker that keeps running earns a fresh set of attempts.
+        interval: 60000
+        running: scene.restarts > 0 && !scene.failed && !scene.loading
+        onTriggered: scene.restarts = 0
+    }
     property bool showStatus: true
     readonly property alias settling: graph.transitioning
     property bool ready: false
@@ -122,6 +143,8 @@ Rectangle {
                     forces, holdScale, galaxy && moving)
     }
     function reload() {
+        restart.stop()
+        restarts = 0
         graph.start(vault)
         resetCamera(true)
     }
@@ -170,6 +193,7 @@ Rectangle {
         linkColor: scene.linkColor
         anchors.fill: parent
         onRefresh: scene.requestFrame()
+        onWorkerFailed: if (scene.autoRestart && scene.restarts < scene.maxRestarts) restart.start()
     }
     Repeater {
         model: graph.labels.length

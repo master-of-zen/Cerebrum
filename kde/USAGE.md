@@ -99,6 +99,10 @@ as you edited it. Use a different name to save both versions.
   the folder at the same location. The preview and wallpaper will retry
   automatically. **Retry** checks immediately and keeps the last good
   graph. If you moved the folder permanently, choose its new location.
+- **Slow updates.** If **Observatory** says the system limit for watching
+  files was reached, changes appear within about 15 seconds. Close other
+  programs that watch many folders or raise `fs.inotify.max_user_watches`,
+  then reopen the preview or log in again to update the wallpaper.
 - **Preview only.** Applying requires a running KDE Plasma 6 session and
   the installed Cerebrum wallpaper. After installing, reload desktop settings.
   If the installer reports a changed renderer, sign out and back in.

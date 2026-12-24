@@ -193,6 +193,40 @@ Item {
             tryVerify(() => findChild(panel, "sourceTitle")?.text === "A")
         }
 
+        function test_workerRestart() {
+            library.spatial = false
+            library.change("motion", 2)
+            scene.vault = scene.configDir + "/crash-vault"
+            tryCompare(scene, "count", 2)
+            tryCompare(scene, "settling", false)
+            console.info("SESSION_KILL_WORKER")
+            tryCompare(scene, "failed", true)
+            wait(1500)
+            verify(scene.failed && scene.count === 2, "Previews wait for an explicit retry")
+            scene.reload()
+            tryCompare(scene, "count", 2)
+            tryCompare(scene, "settling", false)
+
+            scene.autoRestart = true
+            console.info("SESSION_KILL_WORKER")
+            tryCompare(scene, "failed", true)
+            compare(scene.count, 2)
+            tryCompare(scene, "restarts", 1)
+            compare(scene.count, 2)
+            tryVerify(() => !scene.failed && !scene.loading)
+            console.info("SESSION_CRASH_EDIT")
+            tryCompare(scene, "count", 3)
+            scene.restarts = scene.maxRestarts
+            console.info("SESSION_KILL_WORKER")
+            tryCompare(scene, "failed", true)
+            wait(1500)
+            verify(scene.failed && scene.count === 3, "A worker that keeps failing is left stopped")
+            scene.reload()
+            compare(scene.restarts, 0)
+            tryCompare(scene, "count", 3)
+            scene.autoRestart = false
+        }
+
         function test_toolbar() {
             const component = Qt.createComponent("Preview.qml")
             compare(component.status, Component.Ready, component.errorString())

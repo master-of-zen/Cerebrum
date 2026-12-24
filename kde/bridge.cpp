@@ -108,6 +108,7 @@ void GraphItem::fail() {
   rescanPending = false;
   cachedLabels = makeLabels();
   emit changed();
+  emit workerFailed();
 }
 
 void GraphItem::receive() {
@@ -301,6 +302,7 @@ bool GraphItem::decode(const QByteArray &bytes) {
     const auto summary = meta["report"].toObject();
     unresolved = summary["unresolved"].toInt();
     ambiguous = summary["ambiguous"].toInt();
+    polled = summary["polling"].toBool();
     sources = summary["sources"].toArray();
     failedNote = meta["unreadableNote"].toString();
     const auto issue = summary["issue"].toString();
@@ -370,14 +372,13 @@ GraphItem::GraphItem() {
 void GraphItem::start(QString path) {
   stop();
   grouped = false;
-  sendColors = true;
   stats.clear();
   emit colorStatsChanged();
   liveCount = 0;
   liveLinkCount = 0;
   isolated = unresolved = ambiguous = 0;
   sources = {};
-  shared = recalled = false;
+  shared = recalled = polled = false;
   revision = 0;
   added.clear();
   endpoints.clear();
@@ -390,6 +391,18 @@ void GraphItem::start(QString path) {
   query.clear();
   currentMatch = 0;
   emit matchChanged();
+  emit sessionChanged();
+  update();
+  launch(path);
+}
+
+void GraphItem::restart(const QString &path) {
+  stop();
+  launch(path);
+}
+
+void GraphItem::launch(const QString &path) {
+  sendColors = true;
   incoming.clear();
   pending.clear();
   busy = false;
@@ -397,8 +410,6 @@ void GraphItem::start(QString path) {
   rescanPending = false;
   problem.clear();
   failedNote.clear();
-  emit sessionChanged();
-  update();
   cachedLabels = makeLabels();
   emit changed();
   worker = new QProcess(this);

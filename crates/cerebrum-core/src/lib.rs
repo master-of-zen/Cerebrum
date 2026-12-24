@@ -5,8 +5,11 @@ mod metadata;
 
 pub use metadata::NoteMetadata;
 use pulldown_cmark::{Options, Parser};
-use std::{fmt, fs, io, path::Path};
-use walkdir::WalkDir;
+use std::{
+    fmt, fs, io,
+    path::{Path, PathBuf},
+};
+use walkdir::{DirEntry, WalkDir};
 
 /// A deterministic snapshot. Indices are local to this scan. Use paths across scans.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,6 +60,25 @@ pub fn load_indexed_vault(root: impl AsRef<Path>) -> io::Result<(Graph, Vec<Note
     read_vault(root.as_ref(), true)
 }
 
+/// Visible folders in the order they are scanned, starting with the root itself.
+/// A watcher needs exactly these to notice every change that affects the graph.
+pub fn folders(root: &Path) -> impl Iterator<Item = io::Result<PathBuf>> + use<> {
+    visible(root).filter_map(|entry| match entry {
+        Ok(entry) if entry.file_type().is_dir() => Some(Ok(entry.into_path())),
+        Ok(_) => None,
+        Err(error) => Some(Err(error.into())),
+    })
+}
+
+fn visible(root: &Path) -> impl Iterator<Item = walkdir::Result<DirEntry>> + use<> {
+    WalkDir::new(root)
+        .follow_root_links(false)
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() == 0 || !entry.file_name().as_encoded_bytes().starts_with(b".")
+        })
+}
+
 fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata>)> {
     if !fs::symlink_metadata(root)?.is_dir() {
         return Err(io::Error::new(
@@ -65,13 +87,7 @@ fn read_vault(root: &Path, indexed: bool) -> io::Result<(Graph, Vec<NoteMetadata
         ));
     }
     let mut graph = Graph::default();
-    let entries = WalkDir::new(root)
-        .follow_root_links(false)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry.depth() == 0 || !entry.file_name().as_encoded_bytes().starts_with(b".")
-        });
-    for entry in entries {
+    for entry in visible(root) {
         let entry = entry?;
         let path = entry.path();
         if !entry.file_type().is_file()

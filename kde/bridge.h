@@ -43,6 +43,7 @@ class GraphItem : public QQuickItem {
   Q_PROPERTY(int isolatedCount READ isolatedCount NOTIFY sessionChanged)
   Q_PROPERTY(int unresolvedCount READ unresolvedCount NOTIFY sessionChanged)
   Q_PROPERTY(int ambiguousCount READ ambiguousCount NOTIFY sessionChanged)
+  Q_PROPERTY(bool polling READ polling NOTIFY sessionChanged)
   Q_PROPERTY(
       QVariantList referenceSources READ referenceSources NOTIFY sessionChanged)
   Q_PROPERTY(int addedCount READ addedCount NOTIFY sessionChanged)
@@ -86,7 +87,7 @@ class GraphItem : public QQuickItem {
   int isolated = 0, unresolved = 0, ambiguous = 0;
   QJsonArray sources;
   qint64 revision = 0;
-  bool shared = false, recalled = false;
+  bool shared = false, recalled = false, polled = false;
   QVector<int> added, endpoints;
   bool pulseEnabled = true;
   QElapsedTimer pulseClock;
@@ -122,6 +123,7 @@ class GraphItem : public QQuickItem {
   void highlight();
   void stopPulse();
   void stop();
+  void launch(const QString &path);
   void fail();
   void receive();
   bool decode(const QByteArray &bytes);
@@ -131,6 +133,8 @@ public:
   GraphItem();
   ~GraphItem() override { stop(); }
   Q_INVOKABLE void start(QString path);
+  // Replace a failed worker and keep the last graph until it sends a new one.
+  Q_INVOKABLE void restart(const QString &path);
   Q_INVOKABLE void frame(double t, double x, double y, bool down, bool use3d,
                          double yaw, double pitch, double zoom, double speed,
                          const QVariantMap &forces, bool holdScale,
@@ -141,6 +145,8 @@ public:
   int isolatedCount() const { return isolated; }
   int unresolvedCount() const { return unresolved; }
   int ambiguousCount() const { return ambiguous; }
+  // The worker rescans at an interval if the system has no file watches left.
+  bool polling() const { return polled; }
   QVariantList referenceSources() const;
   int addedCount() const { return added.size(); }
   bool sharedLayout() const { return shared; }
@@ -166,6 +172,7 @@ public:
   QVariantList makeLabels() const;
 signals:
   void refresh();
+  void workerFailed();
   void matchChanged();
   void changed();
   void sessionChanged();

@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory() as config:
             continue
         activity = Path(config)/"session-vault"
         recovery = Path(config)/"recovery-vault"
+        crash = Path(config)/"crash-vault"
+        crash.mkdir()
+        for name in "AB":
+            (crash/(name+".md")).touch()
         for vault in (activity, recovery):
             vault.mkdir()
             for name, text in zip("ABCDE", ("[[B]]", "[[C]]", "", "[[E]]", "")):
@@ -49,6 +53,10 @@ with tempfile.TemporaryDirectory() as config:
                 print(line, end="", flush=True)
                 if "SESSION_ADD_LINKS" in line:
                     (activity/"A.md").write_text("[[B]] [[B]] [[C]] [[D]]")
+                if "SESSION_KILL_WORKER" in line:
+                    subprocess.run(["pkill","-KILL","-f",f"cerebrum-worker serve {crash}"],check=True)
+                if "SESSION_CRASH_EDIT" in line:
+                    (crash/"C.md").touch()
                 if "SESSION_UNDO" in line:
                     (activity/"A.md").write_text("[[B]]")
                 if "SESSION_INSERT" in line:

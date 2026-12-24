@@ -110,6 +110,15 @@ Rectangle {
                 }
             }
             Rectangle { visible: !panel.compact; Layout.fillWidth: true; implicitHeight: 1; color: "#2e3c50" }
+            Caption {
+                objectName: "pollingNotice"
+                Layout.fillWidth: true
+                visible: panel.graph.polling
+                color: "#ffcb9d"
+                text: qsTr("The system limit for watching files was reached. Cerebrum checks for changes every 15 seconds instead.")
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+            }
             ColumnLayout {
                 Layout.fillWidth: true
                 visible: panel.graph.count > 0

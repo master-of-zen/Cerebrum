@@ -271,4 +271,66 @@ with tempfile.TemporaryDirectory() as folder:
         (drive/"offline").rename(root)
         assert count() == 2
 
-print("Worker transitions, color updates, edit bursts, read recovery, vault replacement, idle wake and EOF passed")
+# Watch new and replaced folders, but never hidden ones.
+with tempfile.TemporaryDirectory() as folder:
+    root = Path(folder)
+    (root/"sub/deep").mkdir(parents=True)
+    (root/".git/objects/ab").mkdir(parents=True)
+    (root/"sub/deep/A.md").touch()
+    with subprocess.Popen(["target/release/cerebrum-worker", "serve", root],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+        def titles():
+            assert read(4) == bytes(4)
+            return [node[0] for node in settled()[0]["nodes"]]
+
+        def watches():
+            fds = Path(f"/proc/{worker.pid}/fdinfo").iterdir()
+            return sum(f.read_text().count("inotify wd:") for f in fds)
+
+        frame()
+        assert watches() == 3
+        (root/"new/inner").mkdir(parents=True)
+        (root/"new/inner/B.md").touch()
+        assert titles() == ["B", "A"]
+        assert watches() == 5
+        (root/"new/inner/C.md").touch()
+        assert titles() == ["B", "C", "A"]
+        # The replacement takes the old path before the worker looks again.
+        (root/"sub").rename(root/"renamed")
+        (root/"sub/deep").mkdir(parents=True)
+        (root/"sub/deep/D.md").touch()
+        assert titles() == ["B", "C", "A", "D"]
+        (root/"sub/deep/E.md").touch()
+        assert titles() == ["B", "C", "A", "D", "E"]
+        (root/"renamed/deep/F.md").touch()
+        assert titles() == ["B", "C", "A", "F", "D", "E"]
+        assert watches() == 7
+        subprocess.run(["rm", "-r", root/"new"], check=True)
+        assert titles() == ["A", "F", "D", "E"]
+        assert watches() == 5
+
+# With too few file watches, load the vault and rescan it at an interval.
+# Containers may not allow the user namespace that lowers this limit safely.
+for limit in ("max_inotify_watches", "max_inotify_instances"):
+    setup = f"echo 2 > /proc/sys/user/{limit}" if "watches" in limit else f"echo 0 > /proc/sys/user/{limit}"
+    if subprocess.run(["unshare", "-Ur", "sh", "-c", setup], stderr=subprocess.DEVNULL).returncode:
+        print(f"Skipped the {limit} check: user namespaces are unavailable")
+        continue
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        for i in range(4):
+            (root/f"{i}").mkdir()
+        (root/"0/A.md").write_text("[[B]]")
+        (root/"1/B.md").touch()
+        with subprocess.Popen(["unshare", "-Ur", "sh", "-c", setup + '; exec "$@"', "sh",
+                               "target/release/cerebrum-worker", "serve", root],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as worker:
+            meta = frame()[0]
+            assert meta["links"] == [[0, 1]]
+            assert meta["report"]["polling"] and meta["report"]["issue"] is None
+            (root/"3/C.md").touch()
+            assert select.select([worker.stdout], [], [], 20)[0], "no rescan without file watches"
+            assert read(4) == bytes(4)
+            assert len(frame()[0]["nodes"]) == 3
+
+print("Worker transitions, color updates, edit bursts, read recovery, vault replacement, folder and limited watches, idle wake and EOF passed")

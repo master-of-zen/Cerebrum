@@ -6,9 +6,12 @@ use cerebrum_core::{
     load_indexed_vault,
     scene::{Scene, Transition},
 };
-use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
+use notify::{
+    Config, ErrorKind, EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind,
+};
 use serde_json::json;
 use std::{
+    collections::HashSet,
     io::{self, BufRead, Write},
     path::{Path, PathBuf},
     sync::{Arc, mpsc},
@@ -18,7 +21,11 @@ use std::{
 
 enum Message {
     Frame(String),
-    Change { reset_watch: bool },
+    /// Paths that appeared, vanished or moved can change the watched folders.
+    Change {
+        reset_watch: bool,
+        moved: Vec<PathBuf>,
+    },
     Loaded(io::Result<Refresh>),
     Exit,
 }
@@ -104,6 +111,7 @@ struct Changes {
     issue: Option<ReadIssue>,
     sources: Vec<(usize, usize, usize)>,
     report_changed: bool,
+    polling: bool,
 }
 
 // Reuse the graph's note indices. Don't include paths, note text or the
@@ -140,9 +148,15 @@ impl From<io::Error> for ReadIssue {
 
 struct Inputs {
     root: PathBuf,
-    watcher: RecommendedWatcher,
+    // None if the desktop session has used up its inotify instances.
+    watcher: Option<RecommendedWatcher>,
     watched: Option<std::fs::Metadata>,
     check_at: Instant,
+    /// Watched one by one, since a recursive watch would include hidden trees.
+    folders: HashSet<PathBuf>,
+    stale: bool,
+    /// Without enough file watches, rescan at an interval instead.
+    poll_at: Option<Instant>,
     events: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
 }
@@ -157,7 +171,7 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
     let watched = root.clone();
     let watcher = RecommendedWatcher::new(
         move |event: notify::Result<notify::Event>| {
-            let reset_watch = match event {
+            let (reset_watch, moved) = match event {
                 Ok(e) => {
                     if matches!(e.kind, EventKind::Access(_))
                         || (!e.paths.is_empty()
@@ -173,19 +187,21 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
                     }
                     // A watch follows the old directory across a rename, even
                     // if a replacement is in place by the time we rescan.
-                    e.need_rescan()
-                        || (matches!(
-                            e.kind,
-                            EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-                        ) && e.paths.contains(&watched))
+                    let gone = matches!(
+                        e.kind,
+                        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                    );
+                    let reset = e.need_rescan() || (gone && e.paths.contains(&watched));
+                    let moved = gone || matches!(e.kind, EventKind::Create(_));
+                    (reset, if moved { e.paths } else { Vec::new() })
                 }
-                Err(_) => true,
+                Err(_) => (true, Vec::new()),
             };
-            let _ = fs_tx.send(Message::Change { reset_watch });
+            let _ = fs_tx.send(Message::Change { reset_watch, moved });
         },
         Config::default().with_follow_symlinks(false),
     )
-    .map_err(io::Error::other)?;
+    .ok();
     let events = tx.clone();
     thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -200,6 +216,9 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
         watcher,
         watched: None,
         check_at: Instant::now(),
+        folders: HashSet::new(),
+        stale: true,
+        poll_at: None,
         events,
         rx,
     })
@@ -207,10 +226,76 @@ fn inputs(root: &Path) -> io::Result<Inputs> {
 
 impl Inputs {
     const CHECK_INTERVAL: Duration = Duration::from_secs(2);
+    const POLL_INTERVAL: Duration = Duration::from_secs(15);
+
+    fn unwatch(&mut self) {
+        for folder in self.folders.drain() {
+            if let Some(watcher) = &mut self.watcher {
+                let _ = watcher.unwatch(&folder);
+            }
+        }
+    }
 
     fn detach(&mut self) {
-        let _ = self.watcher.unwatch(&self.root);
+        self.unwatch();
         self.watched = None;
+        self.stale = true;
+        self.poll_at = None;
+    }
+
+    fn changed(&mut self, reset_watch: bool, moved: &[PathBuf]) {
+        if reset_watch {
+            self.detach();
+        }
+        for path in moved {
+            // The watcher drops a folder that moved, along with its contents.
+            // Forget them so a replacement at the same path is watched again.
+            if self.folders.contains(path) {
+                self.folders.retain(|folder| !folder.starts_with(path));
+                self.stale = true;
+            }
+            self.stale |= path.is_dir();
+        }
+    }
+
+    /// Call before reading, so an edit during the scan still sends an event.
+    fn watch_folders(&mut self) -> io::Result<()> {
+        let Some(watcher) = &mut self.watcher else {
+            self.poll_at = Some(Instant::now() + Self::POLL_INTERVAL);
+            return Ok(());
+        };
+        let mut current = HashSet::new();
+        for folder in cerebrum_core::folders(&self.root) {
+            let folder = folder?;
+            if !self.folders.contains(&folder) {
+                match watcher.watch(&folder, RecursiveMode::NonRecursive) {
+                    Ok(()) => {
+                        self.folders.insert(folder.clone());
+                    }
+                    Err(error) => match error.kind {
+                        ErrorKind::MaxFilesWatch => {
+                            // Return the partial set for other programs to use.
+                            self.unwatch();
+                            self.poll_at = Some(Instant::now() + Self::POLL_INTERVAL);
+                            return Ok(());
+                        }
+                        // Removed since it was listed. Its parent reports that.
+                        ErrorKind::PathNotFound if folder != self.root => continue,
+                        ErrorKind::Io(error) => return Err(error),
+                        _ => return Err(io::Error::other(error)),
+                    },
+                }
+            }
+            current.insert(folder);
+        }
+        self.folders.retain(|folder| {
+            let keep = current.contains(folder);
+            if !keep {
+                let _ = watcher.unwatch(folder);
+            }
+            keep
+        });
+        Ok(())
     }
 
     fn attach(&mut self) -> io::Result<()> {
@@ -219,13 +304,15 @@ impl Inputs {
             if !directory.is_dir() {
                 return Err(io::Error::other("invalid vault directory"));
             }
-            if let Err(error) = self.watcher.watch(&self.root, RecursiveMode::Recursive) {
-                // A recursive watch may have registered only part of the tree.
-                self.detach();
-                return Err(io::Error::other(error));
-            }
             self.watched = Some(directory);
             self.check_at = Instant::now() + Self::CHECK_INTERVAL;
+        }
+        if self.stale && self.poll_at.is_none() {
+            if let Err(error) = self.watch_folders() {
+                self.detach();
+                return Err(error);
+            }
+            self.stale = false;
         }
         Ok(())
     }
@@ -241,7 +328,7 @@ impl Inputs {
     fn next(&mut self, deadline: Option<Instant>) -> Option<Message> {
         loop {
             let check = self.watched.as_ref().map(|_| self.check_at);
-            let Some(wake) = deadline.into_iter().chain(check).min() else {
+            let Some(wake) = deadline.into_iter().chain(check).chain(self.poll_at).min() else {
                 return self.rx.recv().ok();
             };
             let now = Instant::now();
@@ -252,6 +339,13 @@ impl Inputs {
             }
             if Some(wake) == deadline {
                 return None;
+            }
+            if Some(wake) == self.poll_at {
+                self.poll_at = Some(Instant::now() + Self::POLL_INTERVAL);
+                return Some(Message::Change {
+                    reset_watch: false,
+                    moved: Vec::new(),
+                });
             }
             // Moving a parent or remounting a drive can leave an inotify
             // watch attached to the old tree with no event on the vault.
@@ -268,7 +362,10 @@ impl Inputs {
                 current.is_dir()
             });
             if !same {
-                return Some(Message::Change { reset_watch: true });
+                return Some(Message::Change {
+                    reset_watch: true,
+                    moved: Vec::new(),
+                });
             }
         }
     }
@@ -287,10 +384,8 @@ pub fn inspect(root: PathBuf) -> io::Result<()> {
         // panel only once when the last usable index becomes unavailable.
         let report_failure = match inputs.next(deadline) {
             Some(Message::Exit) => return Ok(()),
-            Some(Message::Change { reset_watch }) => {
-                if reset_watch {
-                    inputs.detach();
-                }
+            Some(Message::Change { reset_watch, moved }) => {
+                inputs.changed(reset_watch, &moved);
                 deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
                 continue;
             }
@@ -356,6 +451,7 @@ pub fn run(root: PathBuf) -> io::Result<()> {
         }
     };
     changes.sources = sources(&metadata);
+    changes.polling = inputs.poll_at.is_some();
     let mut colors = Colors {
         metadata,
         ..Default::default()
@@ -376,7 +472,10 @@ pub fn run(root: PathBuf) -> io::Result<()> {
         match inputs.next(deadline) {
             Some(Message::Exit) => return Ok(()),
             Some(Message::Frame(line)) if line == "rescan" => {
-                if changes.issue.as_ref().is_some_and(|e| e.code == "missing") {
+                // An explicit retry also checks if file watches are available.
+                if inputs.poll_at.is_some()
+                    || changes.issue.as_ref().is_some_and(|e| e.code == "missing")
+                {
                     inputs.detach();
                 }
                 retry = true;
@@ -385,10 +484,8 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     deadline = Some(Instant::now());
                 }
             }
-            Some(Message::Change { reset_watch }) => {
-                if reset_watch {
-                    inputs.detach();
-                }
+            Some(Message::Change { reset_watch, moved }) => {
+                inputs.changed(reset_watch, &moved);
                 dirty = true;
                 if !loading {
                     deadline.get_or_insert_with(|| Instant::now() + Duration::from_millis(250));
@@ -442,8 +539,12 @@ pub fn run(root: PathBuf) -> io::Result<()> {
                     }
                 };
                 let next_sources = sources(&refresh.metadata);
-                changes.report_changed |=
-                    changes.issue.take().is_some() || requested || changes.sources != next_sources;
+                let polling = inputs.poll_at.is_some();
+                changes.report_changed |= changes.issue.take().is_some()
+                    || requested
+                    || changes.sources != next_sources
+                    || changes.polling != polling;
+                changes.polling = polling;
                 changes.sources = next_sources;
                 scene.graph.unresolved = refresh.unresolved;
                 scene.graph.ambiguous = refresh.ambiguous;
@@ -636,12 +737,18 @@ fn send(
     let mut packet = json!({});
     if changes.report_changed
         || (topology
-            && (changes.issue.is_some() || scene.graph.unresolved > 0 || scene.graph.ambiguous > 0))
+            && (changes.issue.is_some()
+                || changes.polling
+                || scene.graph.unresolved > 0
+                || scene.graph.ambiguous > 0))
     {
         packet["report"] = json!({
             "unresolved":scene.graph.unresolved, "ambiguous":scene.graph.ambiguous,
             "issue":changes.issue.as_ref().map(|e| e.code), "sources":changes.sources
         });
+        if changes.polling {
+            packet["report"]["polling"] = true.into();
+        }
         if changes.paths
             && let Some(note) = changes.issue.as_ref().and_then(|e| e.note.as_ref())
         {
