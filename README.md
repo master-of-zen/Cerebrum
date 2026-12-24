@@ -25,7 +25,8 @@ built on Arch Linux.
    a local Markdown folder onto the preview. You can also keep the sample.
 3. Pick **2D** or **3D** and click **Apply wallpaper**.
 
-The wallpaper keeps running after you close the app. Press **F1** for
+The wallpaper keeps running after you close the app. It pauses on a display
+while a maximized or fullscreen window covers it. Press **F1** for
 controls or see the [guide to labels, presets and troubleshooting](kde/USAGE.md).
 
 ## Build from source

@@ -55,6 +55,9 @@ lets you replace every connected display's wallpaper after confirmation.
 Camera position, zoom, search and preview pause stay local to the preview.
 For a stationary wallpaper, choose **Settle** in 2D or **Still** in 3D.
 
+The wallpaper pauses while a maximized or fullscreen window is open on its
+display and the current virtual desktop. Other displays keep moving.
+
 Each display keeps a separate draft while the app is open. The display
 menu marks edited displays. **Revert** restores the selected display.
 If you change outputs or edit the wallpaper in Plasma, choose **Reload

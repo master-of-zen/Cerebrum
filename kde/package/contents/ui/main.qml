@@ -1,4 +1,5 @@
 import QtQuick
+import org.kde.kwindowsystem
 import org.kde.plasma.plasmoid
 import "Styles.js" as Styles
 
@@ -17,6 +18,10 @@ WallpaperItem {
             return area
         return Qt.rect(0,0,width,height)
     }
+    WindowCover {
+        id: cover
+        screenGeometry: wallpaper.host?.plasmoid?.screenGeometry ?? Qt.rect(0,0,0,0)
+    }
     Rectangle {
         anchors.fill: parent
         color: scene.color
@@ -34,6 +39,7 @@ WallpaperItem {
         skyOrigin: Qt.point(-x, -y)
         vault: wallpaper.settings.Vault
         interactive: wallpaper.settings.Hover
+        paused: cover.covered && !KWindowSystem.showingDesktop
         pulseLinks: wallpaper.settings.PulseLinks
         autoRestart: true
         style: Styles.desktop(wallpaper.settings, wallpaper.settings.Spatial)
